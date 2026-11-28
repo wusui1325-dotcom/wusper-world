@@ -66,6 +66,125 @@ const engine = new GameEngine($('game-canvas'), {
   },
 });
 
+// ==================== MOBILE TOUCH CONTROLS ====================
+function syncTouchControlsVisibility() {
+  const show = engine.touchControlsEnabled;
+  $('touch-controls').classList.toggle('hidden', !show);
+  $('mobile-top-actions').classList.toggle('hidden', !show);
+  $('opt-touch-controls').checked = show;
+}
+
+// Virtual Joystick
+(function initJoystick() {
+  const base = $('touch-joystick-base');
+  const knob = $('touch-joystick-knob');
+  let joyTouchId = null;
+  const maxDist = 38;
+
+  const updateKnob = (clientX, clientY) => {
+    const rect = base.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxDist) {
+      dx = (dx / dist) * maxDist;
+      dy = (dy / dist) * maxDist;
+    }
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    engine.setTouchMove(dx / maxDist, -dy / maxDist);
+  };
+
+  base.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (joyTouchId !== null) return;
+    const t = e.changedTouches[0];
+    joyTouchId = t.identifier;
+    updateKnob(t.clientX, t.clientY);
+  }, { passive: false });
+
+  base.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyTouchId) {
+        updateKnob(t.clientX, t.clientY);
+        break;
+      }
+    }
+  }, { passive: false });
+
+  const resetJoy = (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyTouchId) {
+        joyTouchId = null;
+        knob.style.transform = 'translate(0px, 0px)';
+        engine.setTouchMove(0, 0);
+        break;
+      }
+    }
+  };
+  base.addEventListener('touchend', resetJoy, { passive: true });
+  base.addEventListener('touchcancel', resetJoy, { passive: true });
+})();
+
+function bindHoldTouchButton(el, onDown, onUp) {
+  const down = (e) => {
+    e.preventDefault();
+    el.classList.add('pressed');
+    onDown();
+  };
+  const up = (e) => {
+    e.preventDefault();
+    el.classList.remove('pressed');
+    onUp();
+  };
+  el.addEventListener('touchstart', down, { passive: false });
+  el.addEventListener('touchend', up, { passive: false });
+  el.addEventListener('touchcancel', up, { passive: false });
+  el.addEventListener('mousedown', down);
+  el.addEventListener('mouseup', up);
+  el.addEventListener('mouseleave', up);
+}
+
+bindHoldTouchButton(
+  $('btn-touch-mine'),
+  () => engine.setTouchMining(true),
+  () => engine.setTouchMining(false)
+);
+
+bindHoldTouchButton(
+  $('btn-touch-jump'),
+  () => engine.setTouchJump(true),
+  () => engine.setTouchJump(false)
+);
+
+bindHoldTouchButton(
+  $('btn-touch-desc'),
+  () => engine.setTouchDescend(true),
+  () => engine.setTouchDescend(false)
+);
+
+const placeBtn = $('btn-touch-place');
+placeBtn.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  placeBtn.classList.add('pressed');
+  engine.triggerTouchPlace();
+}, { passive: false });
+placeBtn.addEventListener('touchend', () => placeBtn.classList.remove('pressed'), { passive: true });
+placeBtn.addEventListener('click', (e) => {
+  if (e.pointerType === 'mouse' || e.detail > 0) engine.triggerTouchPlace();
+});
+
+$('btn-touch-inv').addEventListener('click', () => engine.toggleInventory());
+$('btn-touch-chat').addEventListener('click', () => engine.toggleChat());
+$('btn-touch-pause').addEventListener('click', () => engine.togglePause());
+
+$('opt-touch-controls').addEventListener('change', (e) => {
+  engine.setTouchControlsEnabled(e.target.checked);
+  syncTouchControlsVisibility();
+});
+
 // ==================== NAVIGATION ====================
 function switchTab(tabName) {
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabName));
@@ -99,7 +218,7 @@ function renderHeaderAccount() {
     box.innerHTML = `
       <div class="account-pill" id="pill-account">
         <span class="avatar-dot" style="background:#64748b"></span>
-        <span>訪客模式（點此登入）</span>
+        <span>訪客模式（登入）</span>
       </div>`;
   }
   $('pill-account').addEventListener('click', () => switchTab('account'));
@@ -349,7 +468,6 @@ async function loadFriends() {
   try {
     const { friends, incoming, outgoing } = await api.getFriends();
 
-    // Badge
     const badge = $('friend-req-badge');
     if (incoming.length > 0) {
       badge.textContent = incoming.length;
@@ -358,7 +476,6 @@ async function loadFriends() {
       badge.classList.add('hidden');
     }
 
-    // Incoming requests
     $('friend-requests-section').classList.toggle('hidden', incoming.length === 0);
     $('friend-requests-list').innerHTML = incoming
       .map(
@@ -394,7 +511,6 @@ async function loadFriends() {
       });
     });
 
-    // Friends list
     if (friends.length === 0) {
       $('friends-list').innerHTML = '<div class="empty-box"><p>還沒有好友，輸入對方的帳號名稱來發送邀請吧！</p></div>';
     } else {
@@ -436,7 +552,6 @@ async function loadFriends() {
       });
     }
 
-    // Outgoing
     $('friend-outgoing-section').classList.toggle('hidden', outgoing.length === 0);
     $('friend-outgoing-list').innerHTML = outgoing
       .map(
@@ -479,9 +594,15 @@ async function enterWorld(worldId) {
     $('main-menu').classList.add('hidden');
     $('game-hud').classList.remove('hidden');
     $('chat-messages').innerHTML = '';
+    syncTouchControlsVisibility();
     updateHudWorldPill();
     await engine.startWorld(data.world, data.blocks, data.playerState);
-    appendChat({ system: true, text: `歡迎進入「${data.world.name}」（按 E 開啟背包/合成，按 ESC 開啟選單）` });
+    appendChat({
+      system: true,
+      text: engine.touchControlsEnabled
+        ? `歡迎進入「${data.world.name}」（左下搖桿移動、滑動螢幕轉視角、點擊右上角 🎒/☰ 管理）`
+        : `歡迎進入「${data.world.name}」（按 E 開啟背包/合成，按 ESC 開啟選單）`,
+    });
   } catch (err) {
     toast(err.message, true);
   }
@@ -491,12 +612,12 @@ function updateHudWorldPill() {
   if (!currentWorldMeta) return;
   $('hud-world-name').textContent = currentWorldMeta.name;
   $('hud-world-mode').textContent = currentWorldMeta.mode === 'creative' ? '🪽 創造' : '⚔️ 生存';
-  $('hud-world-code').textContent = currentWorldMeta.isLocal ? '本機存檔' : `代碼: ${currentWorldMeta.joinCode}`;
+  $('hud-world-code').textContent = currentWorldMeta.isLocal ? '本機' : `代碼: ${currentWorldMeta.joinCode}`;
   $('hud-friends-status').textContent = currentWorldMeta.isLocal
     ? ''
     : currentWorldMeta.allowFriendsJoin
     ? '● 好友可加入'
-    : '○ 好友加入已關閉';
+    : '○ 已關閉加入';
 }
 
 $('hud-world-code').addEventListener('click', () => {
@@ -508,7 +629,6 @@ $('hud-world-code').addEventListener('click', () => {
 
 // ==================== HUD RENDERING ====================
 function renderHud(state) {
-  // Mining progress bar
   const mb = $('mining-bar-wrap');
   if (state.miningProgress > 0.02) {
     mb.classList.remove('hidden');
@@ -517,12 +637,13 @@ function renderHud(state) {
     mb.classList.add('hidden');
   }
 
-  // Survival vs Creative bars
   const isCreative = state.mode === 'creative';
   $('survival-bars').classList.toggle('hidden', isCreative);
   $('creative-badge').classList.toggle('hidden', !isCreative);
+  $('btn-touch-desc').classList.toggle('hidden', !state.flying);
+
   if (isCreative) {
-    $('creative-badge').textContent = state.flying ? '🪽 飛行中（空白鍵上升 / Shift 下降）' : '🪽 創造模式（連按空白鍵飛行）';
+    $('creative-badge').textContent = state.flying ? '🪽 飛行中（上升 / 下降）' : '🪽 創造模式（連按跳躍飛行）';
   } else {
     const fullHearts = Math.ceil(state.health / 2);
     const fullFood = Math.ceil(state.hunger / 2);
@@ -530,7 +651,6 @@ function renderHud(state) {
     $('hunger-bar').textContent = '🍗'.repeat(Math.max(0, fullFood)) + '▫️'.repeat(Math.max(0, 10 - fullFood));
   }
 
-  // Hotbar
   const hotbarEl = $('hotbar');
   let html = '';
   for (let i = 0; i < 9; i++) {
@@ -545,7 +665,6 @@ function renderHud(state) {
   const held = state.inventory[state.hotbarSlot];
   $('held-item-name').textContent = held ? getDef(held.id)?.name || '' : '';
 
-  // Debug F3
   const dbg = $('debug-panel');
   dbg.classList.toggle('hidden', !state.debugOpen);
   if (state.debugOpen) {
@@ -556,6 +675,14 @@ function renderHud(state) {
     `;
   }
 }
+
+// Tappable / clickable hotbar delegation
+$('hotbar').addEventListener('pointerdown', (e) => {
+  const slotEl = e.target.closest('[data-hotbar]');
+  if (!slotEl) return;
+  e.preventDefault();
+  engine.selectHotbarSlot(Number(slotEl.dataset.hotbar));
+});
 
 function appendChat(msg) {
   const el = document.createElement('div');
@@ -575,9 +702,7 @@ $('chat-form').addEventListener('submit', (e) => {
   const txt = $('chat-input').value.trim();
   if (txt) engine.sendChat(txt);
   $('chat-input').value = '';
-  engine.chatOpen = false;
-  $('chat-form').classList.add('hidden');
-  engine.requestPointerLock();
+  engine.toggleChat(false);
 });
 
 // ==================== INVENTORY & CRAFTING MODAL ====================
@@ -604,7 +729,6 @@ function renderInventoryModal() {
     return;
   }
 
-  // Survival Backpack (9..35) + Hotbar (0..8)
   const renderSlot = (i) => {
     const slot = engine.inventory[i];
     const sel = i === selectedSwapSlot ? ' selected-swap' : '';
@@ -635,7 +759,6 @@ function renderInventoryModal() {
     });
   });
 
-  // Crafting Recipes
   $('crafting-list').innerHTML = RECIPES.map((r) => {
     const outDef = getDef(r.out.id);
     const can = engine.canCraft(r);
@@ -664,13 +787,9 @@ function renderInventoryModal() {
   });
 }
 
-$('btn-close-inv').addEventListener('click', () => {
-  engine.inventoryOpen = false;
-  $('inventory-modal').classList.add('hidden');
-  engine.requestPointerLock();
-});
+$('btn-close-inv').addEventListener('click', () => engine.toggleInventory(false));
 
-// ==================== PAUSE MENU (ESC) ====================
+// ==================== PAUSE MENU (ESC / ☰) ====================
 function syncPauseMenu() {
   if (!currentWorldMeta) return;
   $('pause-world-title').textContent = currentWorldMeta.name;
@@ -678,6 +797,7 @@ function syncPauseMenu() {
   $('pause-code-display').textContent = currentWorldMeta.isLocal ? 'LOCAL' : currentWorldMeta.joinCode;
   $('pause-allow-friends').checked = !!currentWorldMeta.allowFriendsJoin;
   $('pause-owner-controls').classList.toggle('hidden', !currentWorldMeta.isOwner || currentWorldMeta.isLocal);
+  $('opt-touch-controls').checked = engine.touchControlsEnabled;
 }
 
 function renderPlayersList(players) {
@@ -692,11 +812,7 @@ function renderPlayersList(players) {
     .join('');
 }
 
-$('btn-resume').addEventListener('click', () => {
-  engine.paused = false;
-  $('pause-menu').classList.add('hidden');
-  engine.requestPointerLock();
-});
+$('btn-resume').addEventListener('click', () => engine.togglePause(false));
 
 $('pause-allow-friends').addEventListener('change', async (e) => {
   if (!currentWorldMeta || !currentWorldMeta.isOwner) return;
@@ -784,6 +900,7 @@ $('btn-respawn').addEventListener('click', () => engine.respawn());
 
 // ==================== BOOTSTRAP ====================
 (async function init() {
+  syncTouchControlsVisibility();
   await api.me();
   renderHeaderAccount();
   renderAccountTab();

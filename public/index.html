@@ -2,7 +2,9 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0f172a" />
   <title>Wusper World — 開放世界體素沙盒</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -96,7 +98,7 @@
                   <label class="mode-card" data-mode="creative">
                     <input type="radio" name="cw-mode" value="creative" />
                     <div class="mode-title">🪽 創造模式</div>
-                    <div class="mode-desc">無限方塊圖鑑、一擊破壞、連按空白鍵自由飛行建築。</div>
+                    <div class="mode-desc">無限方塊圖鑑、一擊破壞、連按跳躍自由飛行建築。</div>
                   </label>
                 </div>
               </div>
@@ -119,7 +121,7 @@
               <div class="toggle-box">
                 <div>
                   <div class="toggle-title">允許好友加入此世界</div>
-                  <div class="muted small">開啟後，好友可在好友列表或「加入世界」直接進入（進入遊戲後隨時可在 ESC 選單開關）</div>
+                  <div class="muted small">開啟後，好友可在好友列表或「加入世界」直接進入（進入遊戲後隨時可在選單開關）</div>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="cw-allow-friends" checked />
@@ -197,7 +199,6 @@
               </div>
             </div>
 
-            <!-- Logged out forms -->
             <div id="account-auth-box">
               <div class="subtabs">
                 <button class="subtab active" data-auth="login">登入帳號</button>
@@ -241,7 +242,6 @@
               </form>
             </div>
 
-            <!-- Logged in profile -->
             <div id="account-profile-box" class="hidden">
               <div class="profile-card">
                 <div id="profile-avatar" class="avatar-lg"></div>
@@ -292,12 +292,37 @@
       <div id="debug-panel" class="debug-panel hidden"></div>
     </div>
 
+    <!-- Top Right Mobile Quick Actions -->
+    <div id="mobile-top-actions" class="mobile-top-actions hidden">
+      <button class="touch-mini-btn" id="btn-touch-inv" aria-label="背包與合成">🎒</button>
+      <button class="touch-mini-btn" id="btn-touch-chat" aria-label="聊天">💬</button>
+      <button class="touch-mini-btn" id="btn-touch-pause" aria-label="選單">☰</button>
+    </div>
+
     <!-- Chat -->
     <div class="hud-chat">
       <div id="chat-messages" class="chat-messages"></div>
       <form id="chat-form" class="chat-form hidden">
-        <input type="text" id="chat-input" maxlength="200" placeholder="輸入聊天訊息，按 Enter 發送，Esc 取消..." />
+        <input type="text" id="chat-input" maxlength="200" placeholder="輸入聊天訊息，按 Enter 發送..." />
       </form>
+    </div>
+
+    <!-- Mobile Touch Controls (Left Joystick + Right Action Pad) -->
+    <div id="touch-controls" class="touch-controls hidden">
+      <div id="touch-joystick-base" class="joystick-base">
+        <div id="touch-joystick-knob" class="joystick-knob"></div>
+      </div>
+
+      <div class="touch-actions-right">
+        <div class="touch-action-row">
+          <button class="touch-action-btn mine-btn" id="btn-touch-mine">⛏️<span>挖掘</span></button>
+          <button class="touch-action-btn place-btn" id="btn-touch-place">🧱<span>放置</span></button>
+        </div>
+        <div class="touch-action-row">
+          <button class="touch-action-btn desc-btn hidden" id="btn-touch-desc">⬇️<span>下降</span></button>
+          <button class="touch-action-btn jump-btn" id="btn-touch-jump">⬆️<span>跳躍</span></button>
+        </div>
+      </div>
     </div>
 
     <!-- Bottom Center: Vitals + Hotbar -->
@@ -307,11 +332,11 @@
         <div id="health-bar" class="stat-bar"></div>
         <div id="hunger-bar" class="stat-bar"></div>
       </div>
-      <div id="creative-badge" class="creative-badge hidden">🪽 創造模式（連按空白鍵飛行）</div>
+      <div id="creative-badge" class="creative-badge hidden">🪽 創造模式（連按跳躍飛行）</div>
       <div id="hotbar" class="hotbar"></div>
     </div>
 
-    <!-- Bottom Right Controls Hint -->
+    <!-- Bottom Right Controls Hint (Desktop only) -->
     <div class="hud-controls-hint">
       <div><b>WASD</b> 移動 · <b>空白鍵</b> 跳躍 · <b>左鍵</b> 挖掘/攻擊</div>
       <div><b>右鍵</b> 放置/食用/引爆TNT · <b>E</b> 背包/合成 · <b>T</b> 聊天 · <b>ESC</b> 選單</div>
@@ -323,7 +348,7 @@
     <div class="modal-card modal-wide">
       <div class="modal-head">
         <h2 id="inv-title">背包與合成</h2>
-        <button class="btn btn-ghost" id="btn-close-inv">✕ 關閉 (E)</button>
+        <button class="btn btn-ghost" id="btn-close-inv">✕ 關閉</button>
       </div>
       <div id="inv-survival-view" class="inv-grid-layout">
         <div>
@@ -344,7 +369,7 @@
     </div>
   </div>
 
-  <!-- ==================== PAUSE MENU (ESC) ==================== -->
+  <!-- ==================== PAUSE MENU (ESC / ☰) ==================== -->
   <div id="pause-menu" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-head">
@@ -386,7 +411,7 @@
 
         <div class="pause-row">
           <span class="small">調整世界時間</span>
-          <div class="btn-group">
+          <div class="btn-group" style="flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" data-time="0.26">🌅 早晨</button>
             <button class="btn btn-ghost btn-sm" data-time="0.50">☀️ 正午</button>
             <button class="btn btn-ghost btn-sm" data-time="0.74">🌇 黃昏</button>
@@ -400,13 +425,24 @@
         <div id="pause-players-list" class="player-chips"></div>
       </div>
 
+      <div class="toggle-box">
+        <div>
+          <div class="toggle-title">行動端觸控操作介面</div>
+          <div class="muted small">顯示虛擬搖桿與觸控挖掘／放置／跳躍按鍵</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="opt-touch-controls" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
       <div class="pause-section settings-sliders">
         <label>
           <span>視野距離：<b id="val-rd">5</b> 區塊</span>
           <input type="range" id="opt-rd" min="3" max="8" value="5" />
         </label>
         <label>
-          <span>滑鼠靈敏度：<b id="val-sens">5</b></span>
+          <span>鏡頭靈敏度：<b id="val-sens">5</b></span>
           <input type="range" id="opt-sens" min="1" max="10" value="5" />
         </label>
         <label>

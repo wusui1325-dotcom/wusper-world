@@ -15,8 +15,13 @@ export class GameEngine {
     this.canvas = canvas;
     this.cb = callbacks;
 
+    this.isTouchDevice =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window || navigator.maxTouchPoints > 0 || window.matchMedia?.('(pointer: coarse)').matches);
+    this.touchControlsEnabled = this.isTouchDevice;
+
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isTouchDevice ? 1.5 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
 
     this.scene = new THREE.Scene();
@@ -85,7 +90,7 @@ export class GameEngine {
     this.hungerTimer = 0;
     this.regenTimer = 0;
     this.stepTimer = 0;
-    this.timeOfDay = 0.28; // 0..1 (0.25 morning, 0.5 noon, 0.75 sunset, 0.0 midnight)
+    this.timeOfDay = 0.28;
 
     this.inventory = new Array(36).fill(null); // { id, count }
     this.hotbarSlot = 0;
@@ -94,10 +99,24 @@ export class GameEngine {
     this.keys = new Set();
     this.mouseDownLeft = false;
     this.mouseDownRight = false;
-    this.miningTarget = null; // "x,y,z"
+    this.miningTarget = null;
     this.miningProgress = 0;
     this.placeCooldown = 0;
     this.sensitivity = 0.0022;
+
+    // Touch input state
+    this.touchMoveX = 0; // -1..1
+    this.touchMoveY = 0; // -1..1 (positive = forward)
+    this.touchJump = false;
+    this.touchDescend = false;
+    this.touchMining = false;
+    this.lookTouchId = null;
+    this.lookLastX = 0;
+    this.lookLastY = 0;
+    this.lookStartX = 0;
+    this.lookStartY = 0;
+    this.lookStartTime = 0;
+    this.lookMoved = false;
 
     // Auto-save timer
     this.saveTimer = 0;
@@ -117,16 +136,125 @@ export class GameEngine {
     requestAnimationFrame(this.loop);
   }
 
+  isControlActive() {
+    if (this.mode !== 'playing' || this.paused || this.inventoryOpen || this.chatOpen || this.dead) return false;
+    if (this.touchControlsEnabled) return true;
+    return document.pointerLockElement === this.canvas;
+  }
+
+  setTouchControlsEnabled(enabled) {
+    this.touchControlsEnabled = !!enabled;
+    if (this.touchControlsEnabled) {
+      this.exitPointerLock();
+    }
+    this.emitHud(true);
+  }
+
+  setTouchMove(x, y) {
+    this.touchMoveX = Math.max(-1, Math.min(1, x));
+    this.touchMoveY = Math.max(-1, Math.min(1, y));
+  }
+
+  setTouchJump(down) {
+    if (down && !this.touchJump && this.worldMeta?.mode === 'creative') {
+      const now = performance.now();
+      if (now - this.lastSpaceTime < 300) {
+        this.flying = !this.flying;
+        this.vel.y = 0;
+        this.lastSpaceTime = 0;
+        this.emitHud(true);
+      } else {
+        this.lastSpaceTime = now;
+      }
+    }
+    this.touchJump = !!down;
+  }
+
+  setTouchDescend(down) {
+    this.touchDescend = !!down;
+  }
+
+  setTouchMining(down) {
+    if (down && !this.touchMining) {
+      this.touchMining = true;
+      this.handleLeftClickAction();
+    } else if (!down) {
+      this.touchMining = false;
+      this.miningProgress = 0;
+      this.miningTarget = null;
+    }
+  }
+
+  triggerTouchPlace() {
+    if (!this.isControlActive()) return;
+    this.handleRightClickAction();
+  }
+
+  selectHotbarSlot(index) {
+    if (index >= 0 && index < 9) {
+      this.hotbarSlot = index;
+      sound.playClick();
+      this.emitHud(true);
+    }
+  }
+
+  togglePause(forceState) {
+    if (this.mode !== 'playing' || this.dead) return;
+    const next = forceState !== undefined ? !!forceState : !this.paused;
+    this.paused = next;
+    if (next) {
+      this.inventoryOpen = false;
+      this.chatOpen = false;
+      this.mouseDownLeft = false;
+      this.touchMining = false;
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      this.exitPointerLock();
+      this.cb.onInventoryToggle?.(false);
+      this.cb.onChatToggle?.(false);
+    } else if (!this.touchControlsEnabled) {
+      this.requestPointerLock();
+    }
+    this.cb.onPauseToggle?.(next);
+  }
+
+  toggleInventory(forceState) {
+    if (this.mode !== 'playing' || this.paused || this.dead) return;
+    const next = forceState !== undefined ? !!forceState : !this.inventoryOpen;
+    this.inventoryOpen = next;
+    if (next) {
+      this.mouseDownLeft = false;
+      this.touchMining = false;
+      this.exitPointerLock();
+    } else if (!this.touchControlsEnabled) {
+      this.requestPointerLock();
+    }
+    this.cb.onInventoryToggle?.(next);
+  }
+
+  toggleChat(forceState) {
+    if (this.mode !== 'playing' || this.paused || this.inventoryOpen || this.dead) return;
+    const next = forceState !== undefined ? !!forceState : !this.chatOpen;
+    this.chatOpen = next;
+    if (next) {
+      this.mouseDownLeft = false;
+      this.touchMining = false;
+      this.exitPointerLock();
+    } else if (!this.touchControlsEnabled) {
+      this.requestPointerLock();
+    }
+    this.cb.onChatToggle?.(next);
+  }
+
   initMenuPanorama() {
     if (this.menuWorld) this.menuWorld.dispose();
     this.menuWorld = new VoxelWorld(this.scene, 202611, 'classic');
-    this.menuWorld.renderDistance = 3;
+    this.menuWorld.renderDistance = this.isTouchDevice ? 2 : 3;
     this.menuWorld.updateChunksAround(0, 0, 60);
     this.updateSky(0.32);
   }
 
   async startWorld(worldMeta, blocksArray, savedPlayerState) {
-    // Cleanup menu panorama or previous world
     if (this.menuWorld) {
       this.menuWorld.dispose();
       this.menuWorld = null;
@@ -136,6 +264,7 @@ export class GameEngine {
     this.worldMeta = worldMeta;
     this.timeOfDay = worldMeta.timeOfDay ?? 0.28;
     this.world = new VoxelWorld(this.scene, worldMeta.seed || 12345, worldMeta.terrain || 'classic');
+    if (this.isTouchDevice) this.world.renderDistance = 4;
     this.world.loadDeltas(blocksArray);
 
     const spawn = this.world.getSpawnPoint();
@@ -172,13 +301,14 @@ export class GameEngine {
     this.chatOpen = false;
     this.mode = 'playing';
 
-    // Pre-build immediate chunks so player doesn't fall into void
     this.world.updateChunksAround(this.pos.x, this.pos.z, 25);
 
     this.mobs = new MobManager(this.scene, this.world);
     this.connectMultiplayer();
     this.emitHud(true);
-    this.requestPointerLock();
+    if (!this.touchControlsEnabled) {
+      this.requestPointerLock();
+    }
   }
 
   giveStarterKit() {
@@ -230,6 +360,11 @@ export class GameEngine {
     this.inventoryOpen = false;
     this.chatOpen = false;
     this.dead = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchJump = false;
+    this.touchDescend = false;
+    this.touchMining = false;
     this.initMenuPanorama();
   }
 
@@ -381,7 +516,6 @@ export class GameEngine {
         blocks,
       });
     } catch {
-      // Push back if failed
       this.world.pendingDeltas.unshift(...blocks);
     }
   }
@@ -392,7 +526,6 @@ export class GameEngine {
     const def = getDef(id);
     const maxStack = def?.category === 'tool' ? 1 : 64;
 
-    // First stack with existing
     if (maxStack > 1) {
       for (let i = 0; i < 36; i++) {
         if (this.inventory[i] && this.inventory[i].id === id && this.inventory[i].count < maxStack) {
@@ -403,7 +536,6 @@ export class GameEngine {
         }
       }
     }
-    // Then empty slots
     for (let i = 0; i < 36; i++) {
       if (!this.inventory[i]) {
         const add = Math.min(count, maxStack);
@@ -469,6 +601,7 @@ export class GameEngine {
 
   // ==================== INPUT & POINTER LOCK ====================
   requestPointerLock() {
+    if (this.touchControlsEnabled) return;
     if (document.pointerLockElement !== this.canvas) {
       this.canvas.requestPointerLock?.();
     }
@@ -488,6 +621,7 @@ export class GameEngine {
     });
 
     document.addEventListener('pointerlockchange', () => {
+      if (this.touchControlsEnabled) return;
       const locked = document.pointerLockElement === this.canvas;
       if (!locked && this.mode === 'playing' && !this.inventoryOpen && !this.chatOpen && !this.dead) {
         this.paused = true;
@@ -502,6 +636,61 @@ export class GameEngine {
         this.cb.onInventoryToggle?.(false);
       }
     });
+
+    // Touch camera drag & tap-to-place on canvas
+    this.canvas.addEventListener('touchstart', (e) => {
+      if (!this.isControlActive()) return;
+      for (const t of e.changedTouches) {
+        if (this.lookTouchId === null) {
+          this.lookTouchId = t.identifier;
+          this.lookLastX = t.clientX;
+          this.lookLastY = t.clientY;
+          this.lookStartX = t.clientX;
+          this.lookStartY = t.clientY;
+          this.lookStartTime = performance.now();
+          this.lookMoved = false;
+          break;
+        }
+      }
+    }, { passive: true });
+
+    this.canvas.addEventListener('touchmove', (e) => {
+      if (!this.isControlActive() || this.lookTouchId === null) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.lookTouchId) {
+          const dx = t.clientX - this.lookLastX;
+          const dy = t.clientY - this.lookLastY;
+          this.lookLastX = t.clientX;
+          this.lookLastY = t.clientY;
+          if (Math.hypot(t.clientX - this.lookStartX, t.clientY - this.lookStartY) > 10) {
+            this.lookMoved = true;
+          }
+          const touchSens = this.sensitivity * 2.1;
+          this.yaw -= dx * touchSens;
+          this.pitch -= dy * touchSens;
+          this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
+          e.preventDefault();
+          break;
+        }
+      }
+    }, { passive: false });
+
+    const endLookTouch = (e) => {
+      if (this.lookTouchId === null) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.lookTouchId) {
+          const dt = performance.now() - this.lookStartTime;
+          if (!this.lookMoved && dt < 240 && this.isControlActive()) {
+            // Quick tap on world screen = place/interact
+            this.handleRightClickAction();
+          }
+          this.lookTouchId = null;
+          break;
+        }
+      }
+    };
+    this.canvas.addEventListener('touchend', endLookTouch, { passive: true });
+    this.canvas.addEventListener('touchcancel', endLookTouch, { passive: true });
 
     window.addEventListener('mousemove', (e) => {
       if (this.mode !== 'playing' || document.pointerLockElement !== this.canvas) return;
@@ -545,27 +734,20 @@ export class GameEngine {
 
       if (this.chatOpen) {
         if (e.code === 'Escape') {
-          this.chatOpen = false;
-          this.cb.onChatToggle?.(false);
-          this.requestPointerLock();
+          this.toggleChat(false);
         }
         return;
       }
 
       if (e.code === 'KeyE' && !this.paused && !this.dead) {
         e.preventDefault();
-        this.inventoryOpen = !this.inventoryOpen;
-        if (this.inventoryOpen) this.exitPointerLock();
-        else this.requestPointerLock();
-        this.cb.onInventoryToggle?.(this.inventoryOpen);
+        this.toggleInventory();
         return;
       }
 
       if (e.code === 'KeyT' && !this.paused && !this.inventoryOpen && !this.dead) {
         e.preventDefault();
-        this.chatOpen = true;
-        this.exitPointerLock();
-        this.cb.onChatToggle?.(true);
+        this.toggleChat(true);
         return;
       }
 
@@ -578,16 +760,15 @@ export class GameEngine {
 
       if (e.code === 'Escape') {
         if (this.inventoryOpen) {
-          this.inventoryOpen = false;
-          this.cb.onInventoryToggle?.(false);
-          this.requestPointerLock();
+          this.toggleInventory(false);
+        } else if (this.touchControlsEnabled) {
+          this.togglePause();
         }
         return;
       }
 
       if (this.paused || this.inventoryOpen || this.dead) return;
 
-      // Number keys 1-9 for hotbar
       if (e.code.startsWith('Digit')) {
         const n = Number(e.code.slice(5));
         if (n >= 1 && n <= 9) {
@@ -596,7 +777,6 @@ export class GameEngine {
         }
       }
 
-      // Double-tap Space to toggle flight in Creative mode
       if (e.code === 'Space' && !e.repeat && this.worldMeta?.mode === 'creative') {
         const now = performance.now();
         if (now - this.lastSpaceTime < 280) {
@@ -631,7 +811,6 @@ export class GameEngine {
     const origin = this.getEyeOrigin();
     const dir = this.getLookDir();
 
-    // Check mob hit first
     const held = this.inventory[this.hotbarSlot];
     const heldDef = held ? getDef(held.id) : null;
     const dmg = heldDef?.damage || 2;
@@ -648,7 +827,6 @@ export class GameEngine {
       }
     }
 
-    // Creative instant break
     if (this.worldMeta?.mode === 'creative') {
       const hit = this.world.raycast(origin, dir);
       if (hit) this.breakBlockAt(hit.x, hit.y, hit.z, hit.blockId);
@@ -660,7 +838,6 @@ export class GameEngine {
     const held = this.inventory[this.hotbarSlot];
     const heldDef = held ? getDef(held.id) : null;
 
-    // Eating food in survival
     if (held && heldDef?.category === 'food' && this.worldMeta?.mode === 'survival') {
       if (this.hunger < 20 || this.health < 20) {
         this.hunger = Math.min(20, this.hunger + (heldDef.food || 4));
@@ -678,27 +855,21 @@ export class GameEngine {
     const hit = this.world.raycast(origin, dir);
     if (!hit) return;
 
-    // Right-click Crafting Table -> open inventory/crafting!
     if (hit.blockId === BLOCK.CRAFTING_TABLE && !this.keys.has('ShiftLeft')) {
-      this.inventoryOpen = true;
-      this.exitPointerLock();
-      this.cb.onInventoryToggle?.(true);
+      this.toggleInventory(true);
       return;
     }
 
-    // Right-click TNT -> ignite & explode!
     if (hit.blockId === BLOCK.TNT) {
       this.detonateTNT(hit.x, hit.y, hit.z);
       this.placeCooldown = 0.3;
       return;
     }
 
-    // Place block
     if (!held || !isPlaceableBlock(held.id)) return;
     const [px, py, pz] = hit.placePos;
     if (py < 0 || py >= 63) return;
 
-    // Prevent placing inside player AABB (unless non-solid like torch)
     const blockDef = BLOCK_DEFS[held.id];
     if (blockDef?.solid) {
       const overlaps =
@@ -787,7 +958,7 @@ export class GameEngine {
     this.dead = false;
     this.cb.onDeath?.(false);
     this.emitHud(true);
-    this.requestPointerLock();
+    if (!this.touchControlsEnabled) this.requestPointerLock();
   }
 
   // ==================== PHYSICS & COLLISION ====================
@@ -810,7 +981,7 @@ export class GameEngine {
   }
 
   updatePhysics(dt) {
-    const active = !this.paused && !this.inventoryOpen && !this.chatOpen && !this.dead && document.pointerLockElement === this.canvas;
+    const active = this.isControlActive();
     const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
@@ -821,9 +992,19 @@ export class GameEngine {
       if (this.keys.has('KeyS')) move.sub(forward);
       if (this.keys.has('KeyD')) move.add(right);
       if (this.keys.has('KeyA')) move.sub(right);
-      if (move.lengthSq() > 0) move.normalize();
-      sprinting = this.keys.has('ControlLeft') || this.keys.has('ControlRight');
+
+      if (Math.abs(this.touchMoveX) > 0.08 || Math.abs(this.touchMoveY) > 0.08) {
+        move.addScaledVector(forward, this.touchMoveY);
+        move.addScaledVector(right, this.touchMoveX);
+        if (Math.hypot(this.touchMoveX, this.touchMoveY) > 0.88) sprinting = true;
+      }
+
+      if (move.lengthSq() > 1) move.normalize();
+      if (this.keys.has('ControlLeft') || this.keys.has('ControlRight')) sprinting = true;
     }
+
+    const wantJump = active && (this.keys.has('Space') || this.touchJump);
+    const wantDescend = active && (this.keys.has('ShiftLeft') || this.touchDescend);
 
     this.inWater = this.world.isLiquid(this.pos.x, this.pos.y + 0.5, this.pos.z);
 
@@ -832,8 +1013,8 @@ export class GameEngine {
       this.vel.x = THREE.MathUtils.lerp(this.vel.x, move.x * speed, Math.min(1, dt * 10));
       this.vel.z = THREE.MathUtils.lerp(this.vel.z, move.z * speed, Math.min(1, dt * 10));
       let vy = 0;
-      if (active && this.keys.has('Space')) vy += 8;
-      if (active && this.keys.has('ShiftLeft')) vy -= 8;
+      if (wantJump) vy += 8;
+      if (wantDescend) vy -= 8;
       this.vel.y = THREE.MathUtils.lerp(this.vel.y, vy, Math.min(1, dt * 10));
       this.fallStartY = null;
     } else {
@@ -844,12 +1025,12 @@ export class GameEngine {
 
       if (this.inWater) {
         this.vel.y -= 7 * dt;
-        if (active && this.keys.has('Space')) this.vel.y = 4.2;
+        if (wantJump) this.vel.y = 4.2;
         this.vel.y = Math.max(-4, this.vel.y);
         this.fallStartY = null;
       } else {
         this.vel.y -= 24 * dt;
-        if (active && this.keys.has('Space') && this.onGround) {
+        if (wantJump && this.onGround) {
           this.vel.y = 8.4;
           this.onGround = false;
         }
@@ -898,13 +1079,11 @@ export class GameEngine {
       this.vel.y = 0;
     }
 
-    // Void safety
     if (this.pos.y < -12) {
       if (this.worldMeta?.mode === 'survival') this.takeDamage(20);
       else this.pos.y = 45;
     }
 
-    // Footstep sound & Survival hunger
     if (this.onGround && move.lengthSq() > 0.1 && !this.flying) {
       this.stepTimer -= dt * (sprinting ? 1.5 : 1);
       if (this.stepTimer <= 0) {
@@ -930,7 +1109,6 @@ export class GameEngine {
       }
     }
 
-    // Camera sync
     this.camera.position.set(this.pos.x, this.pos.y + EYE_HEIGHT, this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
   }
@@ -948,13 +1126,8 @@ export class GameEngine {
       this.highlightMesh.visible = false;
     }
 
-    // Survival hold-to-mine
-    if (
-      this.worldMeta?.mode === 'survival' &&
-      this.mouseDownLeft &&
-      hit &&
-      document.pointerLockElement === this.canvas
-    ) {
+    const miningActive = this.isControlActive() && (this.mouseDownLeft || this.touchMining);
+    if (this.worldMeta?.mode === 'survival' && miningActive && hit) {
       const key = `${hit.x},${hit.y},${hit.z}`;
       if (this.miningTarget !== key) {
         this.miningTarget = key;
@@ -992,7 +1165,6 @@ export class GameEngine {
     this.moonMesh.position.set(this.camera.position.x - sunX * 110, this.camera.position.y - sunY * 110, this.camera.position.z + 30);
     this.sunLight.position.set(sunX * 60, Math.max(10, sunY * 80), -20);
 
-    // Sky color interpolation
     const dayCol = new THREE.Color(0x7cc8f8);
     const sunsetCol = new THREE.Color(0xf97316);
     const nightCol = new THREE.Color(0x0b1026);
@@ -1025,6 +1197,7 @@ export class GameEngine {
       hunger: this.hunger,
       mode: this.worldMeta?.mode || 'survival',
       flying: this.flying,
+      touchControlsEnabled: this.touchControlsEnabled,
       inventory: this.inventory,
       hotbarSlot: this.hotbarSlot,
       miningProgress: this.miningProgress,
@@ -1071,13 +1244,11 @@ export class GameEngine {
       return;
     }
 
-    // Playing mode
     if (this.world) {
-      // Advance day/night cycle (~10 minutes full cycle)
       this.timeOfDay = (this.timeOfDay + dt / 600) % 1;
       this.updateSky(this.timeOfDay);
 
-      this.world.updateChunksAround(this.pos.x, this.pos.z, 3);
+      this.world.updateChunksAround(this.pos.x, this.pos.z, this.isTouchDevice ? 2 : 3);
       this.updatePhysics(dt);
       this.updateMining(dt);
       this.particles.update(dt);
@@ -1091,7 +1262,6 @@ export class GameEngine {
         rp.update(dt);
       }
 
-      // Broadcast position over WebSocket at ~15Hz
       this.wsTimer += dt;
       if (this.wsTimer >= 0.066 && this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.wsTimer = 0;
@@ -1107,7 +1277,6 @@ export class GameEngine {
         }));
       }
 
-      // Periodic cloud auto-save every 15s
       this.saveTimer += dt;
       if (this.saveTimer >= 15) {
         this.saveTimer = 0;
