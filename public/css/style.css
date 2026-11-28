@@ -170,7 +170,6 @@ html, body {
   margin: 16px 0 10px;
 }
 
-/* Cards & Lists */
 .card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -191,10 +190,7 @@ html, body {
 .wc-meta { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; }
 .wc-actions { display: flex; gap: 8px; margin-top: auto; padding-top: 6px; }
 
-.tag {
-  font-size: 11px; font-weight: 700;
-  padding: 3px 8px; border-radius: 6px; white-space: nowrap;
-}
+.tag { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
 .tag-survival { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
 .tag-creative { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
 .tag-open { background: rgba(74, 222, 128, 0.2); color: #86efac; }
@@ -235,7 +231,6 @@ html, body {
   display: flex; flex-direction: column; align-items: center; gap: 12px;
 }
 
-/* Forms & Buttons */
 .form-stack { display: flex; flex-direction: column; gap: 14px; }
 .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .form-row { display: flex; flex-direction: column; gap: 6px; }
@@ -247,9 +242,7 @@ html, body {
   padding: 10px 12px;
   color: #fff; font-size: 16px; outline: none;
 }
-.form-row input:focus, .form-row select:focus, .inline-form input:focus {
-  border-color: var(--accent);
-}
+.form-row input:focus, .form-row select:focus, .inline-form input:focus { border-color: var(--accent); }
 .color-input { height: 44px; padding: 4px !important; cursor: pointer; }
 
 .inline-form { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
@@ -324,6 +317,13 @@ html, body {
 /* ==================== HUD ==================== */
 #game-hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
 
+#underwater-tint {
+  position: fixed; inset: 0;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.22), rgba(29, 78, 216, 0.52));
+  opacity: 0; transition: opacity 0.25s; pointer-events: none;
+}
+#underwater-tint.active { opacity: 1; }
+
 #damage-flash {
   position: fixed; inset: 0;
   background: radial-gradient(circle, transparent 50%, rgba(239, 68, 68, 0.55));
@@ -333,16 +333,40 @@ html, body {
 
 #crosshair {
   position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  font-size: 24px; font-weight: 400; color: rgba(255, 255, 255, 0.9);
+  font-size: 24px; font-weight: 400; color: rgba(255, 255, 255, 0.92);
   text-shadow: 0 0 3px rgba(0, 0, 0, 0.9);
 }
 
 #mining-bar-wrap {
   position: fixed; top: calc(50% + 22px); left: 50%; transform: translateX(-50%);
-  width: 64px; height: 6px; background: rgba(15, 23, 42, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 3px; overflow: hidden;
+  width: 66px; height: 6px; background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.4); border-radius: 3px; overflow: hidden;
 }
 #mining-bar-fill { height: 100%; width: 0%; background: var(--accent); }
+
+/* Floating Left-Half Virtual Joystick */
+.floating-joystick {
+  position: fixed;
+  width: 112px;
+  height: 112px;
+  margin-left: -56px;
+  margin-top: -56px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.36);
+  border: 2px solid rgba(255, 255, 255, 0.36);
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
+  z-index: 11;
+}
+.floating-joystick-knob {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(248, 250, 252, 0.82);
+  border: 2px solid rgba(74, 222, 128, 0.95);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
 
 .hud-top-left {
   position: fixed;
@@ -370,94 +394,72 @@ html, body {
   font-family: monospace; font-size: 11px; line-height: 1.5; color: #e2e8f0;
 }
 
-/* Mobile Top-Right Quick Buttons */
-.mobile-top-actions {
-  position: fixed;
-  top: max(10px, env(safe-area-inset-top));
-  right: max(10px, env(safe-area-inset-right));
-  display: flex; gap: 8px;
-  pointer-events: auto;
-  z-index: 15;
-}
-.touch-mini-btn {
-  width: 42px; height: 42px;
-  border-radius: 11px;
-  background: rgba(15, 23, 42, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  color: #fff; font-size: 19px;
-  display: flex; align-items: center; justify-content: center;
-  cursor: pointer; touch-action: manipulation;
-  backdrop-filter: blur(6px);
-}
-.touch-mini-btn:active { background: rgba(74, 222, 128, 0.35); transform: scale(0.94); }
-
-/* Mobile Virtual Joystick & Action Buttons */
+/* Movable Touch Controls Layer */
 .touch-controls {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 12;
+  z-index: 15;
 }
 
-.joystick-base {
+.movable-btn {
   position: fixed;
-  left: max(18px, env(safe-area-inset-left));
-  bottom: max(92px, calc(84px + env(safe-area-inset-bottom)));
-  width: 118px;
-  height: 118px;
-  border-radius: 50%;
-  background: rgba(15, 23, 42, 0.42);
-  border: 2px solid rgba(255, 255, 255, 0.28);
+  transform: translate(-50%, -50%);
   pointer-events: auto;
   touch-action: none;
+}
+
+.touch-controls.editing .movable-btn {
+  border: 2px dashed #facc15 !important;
+  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.25);
+  cursor: move;
+  z-index: 35;
+}
+
+.touch-mini-btn {
+  width: 44px; height: 44px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #fff; font-size: 19px;
   display: flex; align-items: center; justify-content: center;
+  cursor: pointer; backdrop-filter: blur(6px);
 }
-
-.joystick-knob {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: rgba(248, 250, 252, 0.78);
-  border: 2px solid rgba(74, 222, 128, 0.9);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
-  transform: translate(0px, 0px);
-  pointer-events: none;
-}
-
-.touch-actions-right {
-  position: fixed;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(92px, calc(84px + env(safe-area-inset-bottom)));
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
-  pointer-events: auto;
-  touch-action: none;
-}
-
-.touch-action-row { display: flex; gap: 10px; }
+.touch-mini-btn:active { background: rgba(74, 222, 128, 0.35); }
 
 .touch-action-btn {
-  width: 62px; height: 62px;
-  border-radius: 16px;
+  width: 64px; height: 64px;
+  border-radius: 18px;
   background: rgba(15, 23, 42, 0.62);
-  border: 2px solid rgba(255, 255, 255, 0.32);
+  border: 2px solid rgba(255, 255, 255, 0.34);
   color: #fff;
   font-size: 20px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  cursor: pointer; touch-action: none;
-  backdrop-filter: blur(4px);
+  cursor: pointer; backdrop-filter: blur(4px);
 }
-.touch-action-btn span { font-size: 10px; font-weight: 700; opacity: 0.9; }
+.touch-action-btn span { font-size: 10px; font-weight: 700; opacity: 0.92; }
 .touch-action-btn:active, .touch-action-btn.pressed {
-  background: rgba(74, 222, 128, 0.45);
+  background: rgba(74, 222, 128, 0.48);
   border-color: #4ade80;
-  transform: scale(0.94);
 }
-.mine-btn { border-color: rgba(248, 113, 113, 0.55); }
-.place-btn { border-color: rgba(74, 222, 128, 0.55); }
-.jump-btn { border-color: rgba(56, 189, 248, 0.55); }
+.jump-btn { border-color: rgba(56, 189, 248, 0.65); }
+.crouch-btn { border-color: rgba(250, 204, 21, 0.62); }
+
+.layout-editor-bar {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid #facc15;
+  border-radius: 12px;
+  padding: 10px 14px;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  font-size: 13px; font-weight: 700;
+  pointer-events: auto;
+  z-index: 40;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
 
 .hud-chat {
   position: fixed; bottom: 115px; left: 14px; width: min(340px, 75vw);
@@ -482,10 +484,9 @@ html, body {
   left: 50%; transform: translateX(-50%);
   display: flex; flex-direction: column; align-items: center; gap: 5px;
   max-width: 98vw;
+  z-index: 14;
 }
-.held-item-name {
-  font-size: 12px; font-weight: 700; text-shadow: 0 1px 4px #000; min-height: 16px;
-}
+.held-item-name { font-size: 12px; font-weight: 700; text-shadow: 0 1px 4px #000; min-height: 16px; }
 .survival-bars { display: flex; justify-content: space-between; width: 100%; padding: 0 4px; gap: 16px; }
 .stat-bar { font-size: 13px; letter-spacing: 0.5px; text-shadow: 0 1px 3px #000; }
 .creative-badge {
@@ -606,25 +607,21 @@ html, body {
 }
 .toast.error { border-color: var(--danger); color: #fecaca; }
 
-/* ==================== RESPONSIVE / MOBILE ==================== */
 @media (max-width: 820px) {
   .menu-header { padding: 12px 14px; }
   .brand-title { font-size: 16px; }
   .brand-sub { display: none; }
   .menu-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .menu-nav {
-    flex-direction: row;
-    overflow-x: auto;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-    padding: 8px 10px;
-    gap: 6px;
+    flex-direction: row; overflow-x: auto;
+    border-right: none; border-bottom: 1px solid var(--border);
+    padding: 8px 10px; gap: 6px;
   }
   .nav-btn { width: auto; padding: 8px 12px; font-size: 13px; }
   .menu-content { padding: 14px; }
   .inv-grid-layout { grid-template-columns: 1fr; }
   .hud-controls-hint { display: none; }
-  .hud-chat { bottom: 225px; width: min(260px, 62vw); }
+  .hud-chat { bottom: 112px; width: min(260px, 60vw); }
 }
 
 @media (max-width: 560px) {
@@ -635,16 +632,5 @@ html, body {
   .hotbar .slot-key { display: none; }
   .survival-bars { gap: 8px; }
   .stat-bar { font-size: 10px; letter-spacing: 0; }
-  .joystick-base { width: 106px; height: 106px; bottom: max(76px, calc(70px + env(safe-area-inset-bottom))); }
-  .touch-actions-right { bottom: max(76px, calc(70px + env(safe-area-inset-bottom))); }
-  .touch-action-btn { width: 56px; height: 56px; font-size: 18px; }
-}
-
-@media (max-height: 480px) and (orientation: landscape) {
-  .joystick-base { width: 96px; height: 96px; bottom: 64px; left: max(14px, env(safe-area-inset-left)); }
-  .touch-actions-right { bottom: 64px; right: max(14px, env(safe-area-inset-right)); }
-  .touch-action-btn { width: 52px; height: 52px; font-size: 17px; }
-  .hotbar .slot { width: 38px; height: 38px; }
-  .hotbar .slot img { width: 26px; height: 26px; }
-  .hud-chat { bottom: 168px; }
+  .touch-action-btn { width: 58px; height: 58px; font-size: 18px; }
 }

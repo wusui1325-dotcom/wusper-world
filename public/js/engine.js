@@ -1,14 +1,15 @@
 import * as THREE from 'three';
-import { BLOCK, ITEM, BLOCK_DEFS, ITEM_DEFS, getDef, isPlaceableBlock, RECIPES } from './textures.js';
+import { BLOCK, ITEM, BLOCK_DEFS, getDef, isPlaceableBlock, RECIPES, getTextureAtlas } from './textures.js';
 import { VoxelWorld } from './world.js';
-import { RemotePlayer, MobManager, ParticleManager } from './entities.js';
+import { RemotePlayer, MobManager, ParticleManager, AtmosphereSystem } from './entities.js';
 import { getBiome } from './noise.js';
 import { sound } from './audio.js';
 import { api } from './api.js';
 
 const PLAYER_HALF_W = 0.3;
 const PLAYER_HEIGHT = 1.75;
-const EYE_HEIGHT = 1.56;
+const STAND_EYE_HEIGHT = 1.56;
+const CROUCH_EYE_HEIGHT = 1.24;
 
 export class GameEngine {
   constructor(canvas, callbacks = {}) {
@@ -23,33 +24,53 @@ export class GameEngine {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isTouchDevice ? 1.5 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x87ceeb);
     this.scene.fog = new THREE.Fog(0x87ceeb, 42, 92);
 
-    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 220);
+    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 240);
+    this.scene.add(this.camera);
+
+    // First-person held item / hand viewmodel attached to camera
+    this.handGroup = new THREE.Group();
+    this.handGroup.position.set(0.46, -0.36, -0.62);
+    this.handMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.24, 0.24),
+      new THREE.MeshLambertMaterial({ color: 0xf1c27d })
+    );
+    this.handMesh.rotation.set(0.22, -0.5, 0.1);
+    this.handGroup.add(this.handMesh);
+    this.camera.add(this.handGroup);
+    this.handSwing = 0;
+    this.walkBob = 0;
+    this.lastHeldId = -1;
 
     // Lighting
-    this.hemiLight = new THREE.HemisphereLight(0xdff4ff, 0x4b5563, 0.78);
+    this.hemiLight = new THREE.HemisphereLight(0xdff4ff, 0x4b5563, 0.82);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 0.92);
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 0.96);
     this.sunLight.position.set(40, 80, 30);
     this.scene.add(this.sunLight);
 
-    // Sun & Moon visuals
+    // Sun & Moon
     this.sunMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(8, 8, 8),
+      new THREE.BoxGeometry(9, 9, 9),
       new THREE.MeshBasicMaterial({ color: 0xfef08a, fog: false })
     );
     this.moonMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(6, 6, 6),
+      new THREE.BoxGeometry(6.5, 6.5, 6.5),
       new THREE.MeshBasicMaterial({ color: 0xe2e8f0, fog: false })
     );
     this.scene.add(this.sunMesh, this.moonMesh);
 
-    // Block selection wireframe
+    // Atmosphere (3D Clouds, Stars, Rain/Snow)
+    this.atmosphere = new AtmosphereSystem(this.scene);
+
+    // Block selection wireframe + 3D crack overlay
     const boxGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.008, 1.008, 1.008));
     this.highlightMesh = new THREE.LineSegments(
       boxGeo,
@@ -58,19 +79,32 @@ export class GameEngine {
     this.highlightMesh.visible = false;
     this.scene.add(this.highlightMesh);
 
+    const atlas = getTextureAtlas();
+    this.crackMat = new THREE.MeshBasicMaterial({
+      map: atlas.crackTextures[0],
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    this.crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.012, 1.012, 1.012), this.crackMat);
+    this.crackMesh.visible = false;
+    this.scene.add(this.crackMesh);
+
     // State
-    this.mode = 'menu'; // 'menu' | 'playing'
+    this.mode = 'menu';
     this.paused = false;
     this.inventoryOpen = false;
     this.chatOpen = false;
     this.dead = false;
     this.debugOpen = false;
+    this.layoutEditing = false;
 
     this.worldMeta = null;
     this.world = null;
     this.mobs = null;
     this.particles = new ParticleManager(this.scene);
-    this.remotePlayers = new Map(); // userId -> RemotePlayer
+    this.remotePlayers = new Map();
     this.ws = null;
     this.wsTimer = 0;
 
@@ -79,9 +113,12 @@ export class GameEngine {
     this.vel = new THREE.Vector3(0, 0, 0);
     this.yaw = 0;
     this.pitch = 0;
+    this.eyeHeight = STAND_EYE_HEIGHT;
     this.onGround = false;
     this.inWater = false;
+    this.headUnderwater = false;
     this.flying = false;
+    this.crouching = false;
     this.lastSpaceTime = 0;
     this.fallStartY = null;
 
@@ -92,7 +129,7 @@ export class GameEngine {
     this.stepTimer = 0;
     this.timeOfDay = 0.28;
 
-    this.inventory = new Array(36).fill(null); // { id, count }
+    this.inventory = new Array(36).fill(null);
     this.hotbarSlot = 0;
 
     // Input state
@@ -102,23 +139,35 @@ export class GameEngine {
     this.miningTarget = null;
     this.miningProgress = 0;
     this.placeCooldown = 0;
+    this.creativeBreakCooldown = 0;
     this.sensitivity = 0.0022;
 
-    // Touch input state
-    this.touchMoveX = 0; // -1..1
-    this.touchMoveY = 0; // -1..1 (positive = forward)
+    // Mobile Split-Screen Touch State
+    this.longPressMs = Number(localStorage.getItem('wusper_world_longpress_ms')) || 260;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
     this.touchJump = false;
-    this.touchDescend = false;
+    this.touchCrouch = false;
     this.touchMining = false;
-    this.lookTouchId = null;
-    this.lookLastX = 0;
-    this.lookLastY = 0;
-    this.lookStartX = 0;
-    this.lookStartY = 0;
-    this.lookStartTime = 0;
-    this.lookMoved = false;
 
-    // Auto-save timer
+    // Left-half floating joystick touch
+    this.joyTouchId = null;
+    this.joyOriginX = 0;
+    this.joyOriginY = 0;
+    this.joyMaxRadius = 46;
+
+    // Right-half unified look / tap / long-press touch
+    this.rightTouchId = null;
+    this.rightStartX = 0;
+    this.rightStartY = 0;
+    this.rightLastX = 0;
+    this.rightLastY = 0;
+    this.rightStartTime = 0;
+    this.rightDragged = false;
+    this.rightLongPressTriggered = false;
+    this.rightLongPressTimer = null;
+
+    // Auto-save & HUD timers
     this.saveTimer = 0;
     this.hudTimer = 0;
     this.fpsFrames = 0;
@@ -137,22 +186,49 @@ export class GameEngine {
   }
 
   isControlActive() {
-    if (this.mode !== 'playing' || this.paused || this.inventoryOpen || this.chatOpen || this.dead) return false;
+    if (this.mode !== 'playing' || this.paused || this.inventoryOpen || this.chatOpen || this.dead || this.layoutEditing) {
+      return false;
+    }
     if (this.touchControlsEnabled) return true;
     return document.pointerLockElement === this.canvas;
   }
 
   setTouchControlsEnabled(enabled) {
     this.touchControlsEnabled = !!enabled;
-    if (this.touchControlsEnabled) {
-      this.exitPointerLock();
-    }
+    if (this.touchControlsEnabled) this.exitPointerLock();
+    this.resetTouchStates();
     this.emitHud(true);
   }
 
-  setTouchMove(x, y) {
-    this.touchMoveX = Math.max(-1, Math.min(1, x));
-    this.touchMoveY = Math.max(-1, Math.min(1, y));
+  setLongPressMs(ms) {
+    this.longPressMs = Math.max(120, Math.min(700, Math.round(Number(ms) || 260)));
+    localStorage.setItem('wusper_world_longpress_ms', String(this.longPressMs));
+  }
+
+  setWeather(weather) {
+    this.atmosphere.setWeather(weather);
+  }
+
+  resetTouchStates() {
+    this.joyTouchId = null;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.cb.onFloatingJoystick?.({ active: false });
+    this.clearRightTouch();
+    this.touchJump = false;
+    this.touchCrouch = false;
+  }
+
+  clearRightTouch() {
+    if (this.rightLongPressTimer) {
+      clearTimeout(this.rightLongPressTimer);
+      this.rightLongPressTimer = null;
+    }
+    this.rightTouchId = null;
+    this.touchMining = false;
+    this.rightLongPressTriggered = false;
+    this.miningProgress = 0;
+    this.miningTarget = null;
   }
 
   setTouchJump(down) {
@@ -170,24 +246,8 @@ export class GameEngine {
     this.touchJump = !!down;
   }
 
-  setTouchDescend(down) {
-    this.touchDescend = !!down;
-  }
-
-  setTouchMining(down) {
-    if (down && !this.touchMining) {
-      this.touchMining = true;
-      this.handleLeftClickAction();
-    } else if (!down) {
-      this.touchMining = false;
-      this.miningProgress = 0;
-      this.miningTarget = null;
-    }
-  }
-
-  triggerTouchPlace() {
-    if (!this.isControlActive()) return;
-    this.handleRightClickAction();
+  setTouchCrouch(down) {
+    this.touchCrouch = !!down;
   }
 
   selectHotbarSlot(index) {
@@ -206,9 +266,7 @@ export class GameEngine {
       this.inventoryOpen = false;
       this.chatOpen = false;
       this.mouseDownLeft = false;
-      this.touchMining = false;
-      this.touchMoveX = 0;
-      this.touchMoveY = 0;
+      this.resetTouchStates();
       this.exitPointerLock();
       this.cb.onInventoryToggle?.(false);
       this.cb.onChatToggle?.(false);
@@ -224,7 +282,7 @@ export class GameEngine {
     this.inventoryOpen = next;
     if (next) {
       this.mouseDownLeft = false;
-      this.touchMining = false;
+      this.resetTouchStates();
       this.exitPointerLock();
     } else if (!this.touchControlsEnabled) {
       this.requestPointerLock();
@@ -238,7 +296,7 @@ export class GameEngine {
     this.chatOpen = next;
     if (next) {
       this.mouseDownLeft = false;
-      this.touchMining = false;
+      this.resetTouchStates();
       this.exitPointerLock();
     } else if (!this.touchControlsEnabled) {
       this.requestPointerLock();
@@ -251,6 +309,7 @@ export class GameEngine {
     this.menuWorld = new VoxelWorld(this.scene, 202611, 'classic');
     this.menuWorld.renderDistance = this.isTouchDevice ? 2 : 3;
     this.menuWorld.updateChunksAround(0, 0, 60);
+    this.handGroup.visible = false;
     this.updateSky(0.32);
   }
 
@@ -300,23 +359,23 @@ export class GameEngine {
     this.inventoryOpen = false;
     this.chatOpen = false;
     this.mode = 'playing';
+    this.handGroup.visible = true;
 
     this.world.updateChunksAround(this.pos.x, this.pos.z, 25);
 
     this.mobs = new MobManager(this.scene, this.world);
     this.connectMultiplayer();
+    this.updateHeldVisual();
     this.emitHud(true);
-    if (!this.touchControlsEnabled) {
-      this.requestPointerLock();
-    }
+    if (!this.touchControlsEnabled) this.requestPointerLock();
   }
 
   giveStarterKit() {
     this.inventory = new Array(36).fill(null);
     if (this.worldMeta?.mode === 'creative') {
       const defaults = [
-        BLOCK.GRASS, BLOCK.STONE, BLOCK.PLANKS, BLOCK.WOOD, BLOCK.GLASS,
-        BLOCK.BRICK, BLOCK.TORCH, BLOCK.GLOWSTONE, BLOCK.TNT,
+        BLOCK.GRASS, BLOCK.STONE_BRICK, BLOCK.PLANKS, BLOCK.BIRCH_WOOD, BLOCK.GLASS,
+        BLOCK.QUARTZ, BLOCK.LANTERN, BLOCK.TORCH, BLOCK.TNT,
       ];
       defaults.forEach((id, i) => { this.inventory[i] = { id, count: 64 }; });
     } else {
@@ -329,22 +388,14 @@ export class GameEngine {
   }
 
   cleanupWorld() {
-    if (this.ws) {
-      try { this.ws.close(); } catch {}
-      this.ws = null;
-    }
+    if (this.ws) { try { this.ws.close(); } catch {} this.ws = null; }
     for (const rp of this.remotePlayers.values()) rp.dispose();
     this.remotePlayers.clear();
-    if (this.mobs) {
-      this.mobs.dispose();
-      this.mobs = null;
-    }
-    if (this.world) {
-      this.world.dispose();
-      this.world = null;
-    }
+    if (this.mobs) { this.mobs.dispose(); this.mobs = null; }
+    if (this.world) { this.world.dispose(); this.world = null; }
     this.particles.dispose();
     this.highlightMesh.visible = false;
+    this.crackMesh.visible = false;
   }
 
   async exitToMenu() {
@@ -360,11 +411,7 @@ export class GameEngine {
     this.inventoryOpen = false;
     this.chatOpen = false;
     this.dead = false;
-    this.touchMoveX = 0;
-    this.touchMoveY = 0;
-    this.touchJump = false;
-    this.touchDescend = false;
-    this.touchMining = false;
+    this.resetTouchStates();
     this.initMenuPanorama();
   }
 
@@ -383,9 +430,7 @@ export class GameEngine {
         try { msg = JSON.parse(ev.data); } catch { return; }
         this.handleWsMessage(msg);
       };
-      this.ws.onclose = () => {
-        this.ws = null;
-      };
+      this.ws.onclose = () => { this.ws = null; };
     } catch {}
   }
 
@@ -394,18 +439,14 @@ export class GameEngine {
       case 'init':
         for (const p of msg.players || []) {
           if (p.userId === api.user?.id) continue;
-          const rp = new RemotePlayer(this.scene, p);
-          this.remotePlayers.set(p.userId, rp);
+          this.remotePlayers.set(p.userId, new RemotePlayer(this.scene, p));
         }
         this.emitPlayersList();
         break;
       case 'player_join':
         if (msg.player && msg.player.userId !== api.user?.id) {
-          if (this.remotePlayers.has(msg.player.userId)) {
-            this.remotePlayers.get(msg.player.userId).dispose();
-          }
-          const rp = new RemotePlayer(this.scene, msg.player);
-          this.remotePlayers.set(msg.player.userId, rp);
+          if (this.remotePlayers.has(msg.player.userId)) this.remotePlayers.get(msg.player.userId).dispose();
+          this.remotePlayers.set(msg.player.userId, new RemotePlayer(this.scene, msg.player));
           this.cb.onChatMessage?.({ system: true, text: `${msg.player.displayName} 加入了世界` });
           this.emitPlayersList();
         }
@@ -426,9 +467,7 @@ export class GameEngine {
         break;
       }
       case 'block_update':
-        if (this.world) {
-          this.world.setBlock(msg.x, msg.y, msg.z, msg.blockId, false);
-        }
+        if (this.world) this.world.setBlock(msg.x, msg.y, msg.z, msg.blockId, false);
         break;
       case 'chat':
         this.cb.onChatMessage?.(msg);
@@ -489,9 +528,7 @@ export class GameEngine {
   }
 
   setRenderDistance(rd) {
-    if (this.world) {
-      this.world.renderDistance = Math.max(3, Math.min(8, Number(rd) || 5));
-    }
+    if (this.world) this.world.renderDistance = Math.max(3, Math.min(8, Number(rd) || 5));
   }
 
   setSensitivity(val) {
@@ -503,17 +540,11 @@ export class GameEngine {
     const blocks = this.world.pendingDeltas.splice(0, 100);
     try {
       await api.savePlayerState(this.worldMeta.id, {
-        x: this.pos.x,
-        y: this.pos.y,
-        z: this.pos.z,
-        yaw: this.yaw,
-        pitch: this.pitch,
-        health: this.health,
-        hunger: this.hunger,
-        inventory: this.inventory,
-        hotbarSlot: this.hotbarSlot,
-        timeOfDay: this.timeOfDay,
-        blocks,
+        x: this.pos.x, y: this.pos.y, z: this.pos.z,
+        yaw: this.yaw, pitch: this.pitch,
+        health: this.health, hunger: this.hunger,
+        inventory: this.inventory, hotbarSlot: this.hotbarSlot,
+        timeOfDay: this.timeOfDay, blocks,
       });
     } catch {
       this.world.pendingDeltas.unshift(...blocks);
@@ -525,7 +556,6 @@ export class GameEngine {
     if (!id || count <= 0) return false;
     const def = getDef(id);
     const maxStack = def?.category === 'tool' ? 1 : 64;
-
     if (maxStack > 1) {
       for (let i = 0; i < 36; i++) {
         if (this.inventory[i] && this.inventory[i].id === id && this.inventory[i].count < maxStack) {
@@ -550,9 +580,7 @@ export class GameEngine {
 
   countItem(id) {
     let total = 0;
-    for (const slot of this.inventory) {
-      if (slot && slot.id === id) total += slot.count;
-    }
+    for (const slot of this.inventory) if (slot && slot.id === id) total += slot.count;
     return total;
   }
 
@@ -570,9 +598,7 @@ export class GameEngine {
     return true;
   }
 
-  canCraft(recipe) {
-    return recipe.in.every((req) => this.countItem(req.id) >= req.count);
-  }
+  canCraft(recipe) { return recipe.in.every((req) => this.countItem(req.id) >= req.count); }
 
   craft(recipeId) {
     const recipe = RECIPES.find((r) => r.id === recipeId);
@@ -585,8 +611,7 @@ export class GameEngine {
 
   setHotbarItemCreative(itemId) {
     const def = getDef(itemId);
-    const count = def?.category === 'tool' ? 1 : 64;
-    this.inventory[this.hotbarSlot] = { id: itemId, count };
+    this.inventory[this.hotbarSlot] = { id: itemId, count: def?.category === 'tool' ? 1 : 64 };
     sound.playClick();
     this.emitHud(true);
   }
@@ -599,18 +624,39 @@ export class GameEngine {
     this.emitHud(true);
   }
 
-  // ==================== INPUT & POINTER LOCK ====================
-  requestPointerLock() {
-    if (this.touchControlsEnabled) return;
-    if (document.pointerLockElement !== this.canvas) {
-      this.canvas.requestPointerLock?.();
+  updateHeldVisual() {
+    const held = this.inventory[this.hotbarSlot];
+    const id = held ? held.id : 0;
+    if (id === this.lastHeldId) return;
+    this.lastHeldId = id;
+
+    const atlas = getTextureAtlas();
+    if (!id) {
+      // Bare hand
+      this.handMesh.scale.set(0.75, 1.45, 0.75);
+      this.handMesh.material = new THREE.MeshLambertMaterial({ color: 0xf1c27d });
+    } else if (id < 100 && atlas.icons[id]) {
+      this.handMesh.scale.set(1.0, 1.0, 1.0);
+      const tex = new THREE.TextureLoader().load(atlas.icons[id]);
+      tex.magFilter = THREE.NearestFilter;
+      tex.minFilter = THREE.NearestFilter;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      this.handMesh.material = new THREE.MeshLambertMaterial({ map: tex });
+    } else {
+      const def = getDef(id);
+      this.handMesh.scale.set(0.35, 1.5, 0.35);
+      this.handMesh.material = new THREE.MeshLambertMaterial({ color: new THREE.Color(def?.color || '#cbd5e1') });
     }
   }
 
+  // ==================== INPUT & SPLIT-SCREEN TOUCH ====================
+  requestPointerLock() {
+    if (this.touchControlsEnabled) return;
+    if (document.pointerLockElement !== this.canvas) this.canvas.requestPointerLock?.();
+  }
+
   exitPointerLock() {
-    if (document.pointerLockElement) {
-      document.exitPointerLock?.();
-    }
+    if (document.pointerLockElement) document.exitPointerLock?.();
   }
 
   bindEvents() {
@@ -637,61 +683,127 @@ export class GameEngine {
       }
     });
 
-    // Touch camera drag & tap-to-place on canvas
+    // === MOBILE SPLIT-SCREEN TOUCH CONTROLS ON CANVAS ===
+    // Left half: Floating virtual joystick centered at touchstart point
+    // Right half: Drag = look | Short tap = attack/place/interact | Long press = mine/break
     this.canvas.addEventListener('touchstart', (e) => {
-      if (!this.isControlActive()) return;
-      for (const t of e.changedTouches) {
-        if (this.lookTouchId === null) {
-          this.lookTouchId = t.identifier;
-          this.lookLastX = t.clientX;
-          this.lookLastY = t.clientY;
-          this.lookStartX = t.clientX;
-          this.lookStartY = t.clientY;
-          this.lookStartTime = performance.now();
-          this.lookMoved = false;
-          break;
-        }
-      }
-    }, { passive: true });
+      if (!this.isControlActive() || !this.touchControlsEnabled) return;
+      e.preventDefault();
+      const halfW = window.innerWidth * 0.5;
 
-    this.canvas.addEventListener('touchmove', (e) => {
-      if (!this.isControlActive() || this.lookTouchId === null) return;
       for (const t of e.changedTouches) {
-        if (t.identifier === this.lookTouchId) {
-          const dx = t.clientX - this.lookLastX;
-          const dy = t.clientY - this.lookLastY;
-          this.lookLastX = t.clientX;
-          this.lookLastY = t.clientY;
-          if (Math.hypot(t.clientX - this.lookStartX, t.clientY - this.lookStartY) > 10) {
-            this.lookMoved = true;
+        if (t.clientX < halfW) {
+          // Left half -> Floating Joystick
+          if (this.joyTouchId === null) {
+            this.joyTouchId = t.identifier;
+            this.joyOriginX = t.clientX;
+            this.joyOriginY = t.clientY;
+            this.touchMoveX = 0;
+            this.touchMoveY = 0;
+            this.cb.onFloatingJoystick?.({
+              active: true,
+              originX: this.joyOriginX,
+              originY: this.joyOriginY,
+              knobX: 0,
+              knobY: 0,
+            });
           }
-          const touchSens = this.sensitivity * 2.1;
-          this.yaw -= dx * touchSens;
-          this.pitch -= dy * touchSens;
-          this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
-          e.preventDefault();
-          break;
+        } else {
+          // Right half -> Look / Short-Tap / Long-Press Mine
+          if (this.rightTouchId === null) {
+            this.rightTouchId = t.identifier;
+            this.rightStartX = t.clientX;
+            this.rightStartY = t.clientY;
+            this.rightLastX = t.clientX;
+            this.rightLastY = t.clientY;
+            this.rightStartTime = performance.now();
+            this.rightDragged = false;
+            this.rightLongPressTriggered = false;
+
+            if (this.rightLongPressTimer) clearTimeout(this.rightLongPressTimer);
+            this.rightLongPressTimer = setTimeout(() => {
+              if (this.rightTouchId === t.identifier && !this.rightDragged && this.isControlActive()) {
+                this.rightLongPressTriggered = true;
+                this.touchMining = true;
+                // In Creative mode, break immediately on long-press trigger
+                if (this.worldMeta?.mode === 'creative') {
+                  this.breakTargetedBlockCreative();
+                  this.creativeBreakCooldown = 0.24;
+                }
+              }
+            }, this.longPressMs);
+          }
         }
       }
     }, { passive: false });
 
-    const endLookTouch = (e) => {
-      if (this.lookTouchId === null) return;
+    this.canvas.addEventListener('touchmove', (e) => {
+      if (!this.isControlActive() || !this.touchControlsEnabled) return;
+      e.preventDefault();
+
       for (const t of e.changedTouches) {
-        if (t.identifier === this.lookTouchId) {
-          const dt = performance.now() - this.lookStartTime;
-          if (!this.lookMoved && dt < 240 && this.isControlActive()) {
-            // Quick tap on world screen = place/interact
-            this.handleRightClickAction();
+        if (t.identifier === this.joyTouchId) {
+          let dx = t.clientX - this.joyOriginX;
+          let dy = t.clientY - this.joyOriginY;
+          const dist = Math.hypot(dx, dy);
+          if (dist > this.joyMaxRadius) {
+            dx = (dx / dist) * this.joyMaxRadius;
+            dy = (dy / dist) * this.joyMaxRadius;
           }
-          this.lookTouchId = null;
-          break;
+          this.touchMoveX = dx / this.joyMaxRadius;
+          this.touchMoveY = -dy / this.joyMaxRadius;
+          this.cb.onFloatingJoystick?.({
+            active: true,
+            originX: this.joyOriginX,
+            originY: this.joyOriginY,
+            knobX: dx,
+            knobY: dy,
+          });
+        } else if (t.identifier === this.rightTouchId) {
+          const dx = t.clientX - this.rightLastX;
+          const dy = t.clientY - this.rightLastY;
+          this.rightLastX = t.clientX;
+          this.rightLastY = t.clientY;
+
+          const totalMove = Math.hypot(t.clientX - this.rightStartX, t.clientY - this.rightStartY);
+          if (totalMove > 11 && !this.rightLongPressTriggered) {
+            this.rightDragged = true;
+            if (this.rightLongPressTimer) {
+              clearTimeout(this.rightLongPressTimer);
+              this.rightLongPressTimer = null;
+            }
+          }
+
+          // Smooth camera look (also allow subtle re-aiming while mining)
+          const touchSens = this.sensitivity * 2.15;
+          this.yaw -= dx * touchSens;
+          this.pitch -= dy * touchSens;
+          this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
+        }
+      }
+    }, { passive: false });
+
+    const onCanvasTouchEnd = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.joyTouchId) {
+          this.joyTouchId = null;
+          this.touchMoveX = 0;
+          this.touchMoveY = 0;
+          this.cb.onFloatingJoystick?.({ active: false });
+        } else if (t.identifier === this.rightTouchId) {
+          const wasShortTap = !this.rightDragged && !this.rightLongPressTriggered;
+          this.clearRightTouch();
+          if (wasShortTap && this.isControlActive()) {
+            // Right-half short tap: attack mob if aiming at one, otherwise place/interact/eat
+            this.handleRightHalfShortTap();
+          }
         }
       }
     };
-    this.canvas.addEventListener('touchend', endLookTouch, { passive: true });
-    this.canvas.addEventListener('touchcancel', endLookTouch, { passive: true });
+    this.canvas.addEventListener('touchend', onCanvasTouchEnd, { passive: true });
+    this.canvas.addEventListener('touchcancel', onCanvasTouchEnd, { passive: true });
 
+    // === DESKTOP MOUSE & KEYBOARD ===
     window.addEventListener('mousemove', (e) => {
       if (this.mode !== 'playing' || document.pointerLockElement !== this.canvas) return;
       this.yaw -= e.movementX * this.sensitivity;
@@ -700,8 +812,7 @@ export class GameEngine {
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (this.mode !== 'playing') return;
-      if (document.pointerLockElement !== this.canvas) return;
+      if (this.mode !== 'playing' || document.pointerLockElement !== this.canvas) return;
       if (e.button === 0) {
         this.mouseDownLeft = true;
         this.handleLeftClickAction();
@@ -731,52 +842,24 @@ export class GameEngine {
 
     window.addEventListener('keydown', (e) => {
       if (this.mode !== 'playing') return;
-
       if (this.chatOpen) {
-        if (e.code === 'Escape') {
-          this.toggleChat(false);
-        }
+        if (e.code === 'Escape') this.toggleChat(false);
         return;
       }
-
-      if (e.code === 'KeyE' && !this.paused && !this.dead) {
-        e.preventDefault();
-        this.toggleInventory();
-        return;
-      }
-
-      if (e.code === 'KeyT' && !this.paused && !this.inventoryOpen && !this.dead) {
-        e.preventDefault();
-        this.toggleChat(true);
-        return;
-      }
-
-      if (e.code === 'F3') {
-        e.preventDefault();
-        this.debugOpen = !this.debugOpen;
-        this.emitHud(true);
-        return;
-      }
-
+      if (e.code === 'KeyE' && !this.paused && !this.dead) { e.preventDefault(); this.toggleInventory(); return; }
+      if (e.code === 'KeyT' && !this.paused && !this.inventoryOpen && !this.dead) { e.preventDefault(); this.toggleChat(true); return; }
+      if (e.code === 'F3') { e.preventDefault(); this.debugOpen = !this.debugOpen; this.emitHud(true); return; }
       if (e.code === 'Escape') {
-        if (this.inventoryOpen) {
-          this.toggleInventory(false);
-        } else if (this.touchControlsEnabled) {
-          this.togglePause();
-        }
+        if (this.inventoryOpen) this.toggleInventory(false);
+        else if (this.touchControlsEnabled) this.togglePause();
         return;
       }
-
       if (this.paused || this.inventoryOpen || this.dead) return;
 
       if (e.code.startsWith('Digit')) {
         const n = Number(e.code.slice(5));
-        if (n >= 1 && n <= 9) {
-          this.hotbarSlot = n - 1;
-          this.emitHud(true);
-        }
+        if (n >= 1 && n <= 9) { this.hotbarSlot = n - 1; this.emitHud(true); }
       }
-
       if (e.code === 'Space' && !e.repeat && this.worldMeta?.mode === 'creative') {
         const now = performance.now();
         if (now - this.lastSpaceTime < 280) {
@@ -787,17 +870,14 @@ export class GameEngine {
           this.lastSpaceTime = now;
         }
       }
-
       this.keys.add(e.code);
     });
 
-    window.addEventListener('keyup', (e) => {
-      this.keys.delete(e.code);
-    });
+    window.addEventListener('keyup', (e) => { this.keys.delete(e.code); });
   }
 
   getEyeOrigin() {
-    return new THREE.Vector3(this.pos.x, this.pos.y + EYE_HEIGHT, this.pos.z);
+    return new THREE.Vector3(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z);
   }
 
   getLookDir() {
@@ -806,31 +886,47 @@ export class GameEngine {
     return dir.normalize();
   }
 
-  handleLeftClickAction() {
-    if (!this.world) return;
+  tryAttackMob() {
+    if (!this.mobs) return false;
     const origin = this.getEyeOrigin();
     const dir = this.getLookDir();
-
     const held = this.inventory[this.hotbarSlot];
     const heldDef = held ? getDef(held.id) : null;
     const dmg = heldDef?.damage || 2;
-    if (this.mobs) {
-      const hitMob = this.mobs.hitMob(origin, dir, dmg);
-      if (hitMob) {
-        sound.playHurt();
-        this.particles.burst(hitMob.pos.x, hitMob.pos.y + 0.6, hitMob.pos.z, 0xef4444, 8);
-        if (hitMob.killed && hitMob.drop) {
-          this.addItem(hitMob.drop.id, hitMob.drop.count);
-          this.cb.onToast?.(`獲得 ${getDef(hitMob.drop.id)?.name || '戰利品'} x${hitMob.drop.count}`);
-        }
-        return;
-      }
-    }
+    const hitMob = this.mobs.hitMob(origin, dir, dmg);
+    if (!hitMob) return false;
 
-    if (this.worldMeta?.mode === 'creative') {
-      const hit = this.world.raycast(origin, dir);
-      if (hit) this.breakBlockAt(hit.x, hit.y, hit.z, hit.blockId);
+    this.handSwing = 1.0;
+    sound.playHurt();
+    this.particles.burst(hitMob.pos.x, hitMob.pos.y + 0.6, hitMob.pos.z, 0xef4444, 8);
+    if (hitMob.killed && hitMob.drop) {
+      this.addItem(hitMob.drop.id, hitMob.drop.count);
+      this.cb.onToast?.(`獲得 ${getDef(hitMob.drop.id)?.name || '戰利品'} x${hitMob.drop.count}`);
     }
+    return true;
+  }
+
+  handleRightHalfShortTap() {
+    // 1) If aiming at a mob -> Attack!
+    if (this.tryAttackMob()) return;
+    // 2) Otherwise -> Place / Eat / Interact!
+    this.handleRightClickAction();
+  }
+
+  breakTargetedBlockCreative() {
+    if (!this.world) return;
+    const hit = this.world.raycast(this.getEyeOrigin(), this.getLookDir());
+    if (hit) {
+      this.handSwing = 1.0;
+      this.breakBlockAt(hit.x, hit.y, hit.z, hit.blockId);
+    }
+  }
+
+  handleLeftClickAction() {
+    if (!this.world) return;
+    this.handSwing = 1.0;
+    if (this.tryAttackMob()) return;
+    if (this.worldMeta?.mode === 'creative') this.breakTargetedBlockCreative();
   }
 
   handleRightClickAction() {
@@ -843,6 +939,7 @@ export class GameEngine {
         this.hunger = Math.min(20, this.hunger + (heldDef.food || 4));
         this.health = Math.min(20, this.health + (heldDef.heal || 2));
         this.consumeItem(held.id, 1);
+        this.handSwing = 0.8;
         sound.playEat();
         this.placeCooldown = 0.25;
         this.emitHud(true);
@@ -850,18 +947,16 @@ export class GameEngine {
       }
     }
 
-    const origin = this.getEyeOrigin();
-    const dir = this.getLookDir();
-    const hit = this.world.raycast(origin, dir);
+    const hit = this.world.raycast(this.getEyeOrigin(), this.getLookDir());
     if (!hit) return;
 
-    if (hit.blockId === BLOCK.CRAFTING_TABLE && !this.keys.has('ShiftLeft')) {
+    if (hit.blockId === BLOCK.CRAFTING_TABLE && !this.crouching) {
       this.toggleInventory(true);
       return;
     }
 
     if (hit.blockId === BLOCK.TNT) {
-      this.detonateTNT(hit.x, hit.y, hit.z);
+      this.detonateExplosion(hit.x, hit.y, hit.z, 3);
       this.placeCooldown = 0.3;
       return;
     }
@@ -883,25 +978,23 @@ export class GameEngine {
     }
 
     this.applyBlockEdit(px, py, pz, held.id);
+    this.handSwing = 0.9;
     sound.playPlace();
     this.placeCooldown = 0.18;
 
-    if (this.worldMeta?.mode === 'survival') {
-      this.consumeItem(held.id, 1);
-    }
+    if (this.worldMeta?.mode === 'survival') this.consumeItem(held.id, 1);
   }
 
-  detonateTNT(tx, ty, tz) {
+  detonateExplosion(tx, ty, tz, radius = 3) {
     sound.playExplosion();
-    this.particles.burst(tx, ty, tz, 0xf97316, 22);
-    const radius = 3;
+    this.particles.burst(tx, ty, tz, 0xf97316, 24);
     for (let dx = -radius; dx <= radius; dx++) {
       for (let dy = -radius; dy <= radius; dy++) {
         for (let dz = -radius; dz <= radius; dz++) {
           if (dx * dx + dy * dy + dz * dz <= radius * radius + 1) {
             const bx = tx + dx, by = ty + dy, bz = tz + dz;
             const b = this.world.getBlock(bx, by, bz);
-            if (b !== BLOCK.AIR && b !== BLOCK.BEDROCK) {
+            if (b !== BLOCK.AIR && b !== BLOCK.BEDROCK && b !== BLOCK.OBSIDIAN) {
               this.applyBlockEdit(bx, by, bz, BLOCK.AIR);
             }
           }
@@ -917,13 +1010,12 @@ export class GameEngine {
 
     this.applyBlockEdit(x, y, z, BLOCK.AIR);
     sound.playBreak();
-    this.particles.burst(x, y, z, blockId === BLOCK.GRASS ? 0x5da641 : blockId === BLOCK.STONE ? 0x828488 : 0x866043, 10);
+    const pCol = blockId === BLOCK.GRASS ? 0x5da641 : blockId === BLOCK.STONE ? 0x828488 : blockId === BLOCK.SAND ? 0xdfd29c : 0x866043;
+    this.particles.burst(x, y, z, pCol, 10);
 
     if (this.worldMeta?.mode === 'survival') {
       if (def.drop) this.addItem(def.drop, 1);
-      if (blockId === BLOCK.LEAVES && Math.random() < 0.2) {
-        this.addItem(ITEM.APPLE, 1);
-      }
+      if (blockId === BLOCK.LEAVES && Math.random() < 0.2) this.addItem(ITEM.APPLE, 1);
     }
   }
 
@@ -941,6 +1033,7 @@ export class GameEngine {
     this.cb.onDamageFlash?.();
     if (this.health <= 0) {
       this.dead = true;
+      this.resetTouchStates();
       this.exitPointerLock();
       this.cb.onDeath?.(true);
     }
@@ -961,7 +1054,7 @@ export class GameEngine {
     if (!this.touchControlsEnabled) this.requestPointerLock();
   }
 
-  // ==================== PHYSICS & COLLISION ====================
+  // ==================== PHYSICS & CROUCH ANTI-FALL ====================
   collidesAt(x, y, z) {
     const minX = Math.floor(x - PLAYER_HALF_W);
     const maxX = Math.floor(x + PLAYER_HALF_W);
@@ -975,6 +1068,20 @@ export class GameEngine {
         for (let bz = minZ; bz <= maxZ; bz++) {
           if (this.world.isSolid(bx, by, bz)) return true;
         }
+      }
+    }
+    return false;
+  }
+
+  hasGroundSupportAt(x, y, z) {
+    const footY = Math.floor(y - 0.12);
+    const minX = Math.floor(x - PLAYER_HALF_W);
+    const maxX = Math.floor(x + PLAYER_HALF_W);
+    const minZ = Math.floor(z - PLAYER_HALF_W);
+    const maxZ = Math.floor(z + PLAYER_HALF_W);
+    for (let bx = minX; bx <= maxX; bx++) {
+      for (let bz = minZ; bz <= maxZ; bz++) {
+        if (this.world.isSolid(bx, footY, bz)) return true;
       }
     }
     return false;
@@ -1004,9 +1111,15 @@ export class GameEngine {
     }
 
     const wantJump = active && (this.keys.has('Space') || this.touchJump);
-    const wantDescend = active && (this.keys.has('ShiftLeft') || this.touchDescend);
+    const wantCrouch = active && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchCrouch);
+    this.crouching = wantCrouch && !this.flying;
+    if (this.crouching) sprinting = false;
+
+    const targetEye = this.crouching ? CROUCH_EYE_HEIGHT : STAND_EYE_HEIGHT;
+    this.eyeHeight = THREE.MathUtils.lerp(this.eyeHeight, targetEye, Math.min(1, dt * 16));
 
     this.inWater = this.world.isLiquid(this.pos.x, this.pos.y + 0.5, this.pos.z);
+    this.headUnderwater = this.world.isLiquid(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z);
 
     if (this.flying) {
       const speed = sprinting ? 14 : 8.5;
@@ -1014,11 +1127,17 @@ export class GameEngine {
       this.vel.z = THREE.MathUtils.lerp(this.vel.z, move.z * speed, Math.min(1, dt * 10));
       let vy = 0;
       if (wantJump) vy += 8;
-      if (wantDescend) vy -= 8;
+      if (wantCrouch) vy -= 8;
       this.vel.y = THREE.MathUtils.lerp(this.vel.y, vy, Math.min(1, dt * 10));
       this.fallStartY = null;
     } else {
-      const baseSpeed = this.inWater ? 3.2 : (sprinting && this.hunger > 4 ? 6.8 : 4.6);
+      const baseSpeed = this.inWater
+        ? 3.2
+        : this.crouching
+        ? 2.1
+        : sprinting && this.hunger > 4
+        ? 6.8
+        : 4.6;
       const accel = this.onGround ? 14 : 4.5;
       this.vel.x = THREE.MathUtils.lerp(this.vel.x, move.x * baseSpeed, Math.min(1, dt * accel));
       this.vel.z = THREE.MathUtils.lerp(this.vel.z, move.z * baseSpeed, Math.min(1, dt * accel));
@@ -1026,6 +1145,7 @@ export class GameEngine {
       if (this.inWater) {
         this.vel.y -= 7 * dt;
         if (wantJump) this.vel.y = 4.2;
+        if (wantCrouch) this.vel.y = -3.2;
         this.vel.y = Math.max(-4, this.vel.y);
         this.fallStartY = null;
       } else {
@@ -1037,18 +1157,26 @@ export class GameEngine {
       }
     }
 
-    // Move X
+    // Move X (with Crouch edge-clamp prevention!)
     const nx = this.pos.x + this.vel.x * dt;
     if (!this.collidesAt(nx, this.pos.y, this.pos.z)) {
-      this.pos.x = nx;
+      if (this.crouching && this.onGround && !this.hasGroundSupportAt(nx, this.pos.y, this.pos.z)) {
+        this.vel.x = 0;
+      } else {
+        this.pos.x = nx;
+      }
     } else {
       this.vel.x = 0;
     }
 
-    // Move Z
+    // Move Z (with Crouch edge-clamp prevention!)
     const nz = this.pos.z + this.vel.z * dt;
     if (!this.collidesAt(this.pos.x, this.pos.y, nz)) {
-      this.pos.z = nz;
+      if (this.crouching && this.onGround && !this.hasGroundSupportAt(this.pos.x, this.pos.y, nz)) {
+        this.vel.z = 0;
+      } else {
+        this.pos.z = nz;
+      }
     } else {
       this.vel.z = 0;
     }
@@ -1068,9 +1196,7 @@ export class GameEngine {
         this.onGround = true;
         if (!wasOnGround && this.fallStartY !== null && !this.flying && !this.inWater) {
           const drop = this.fallStartY - this.pos.y;
-          if (drop > 4.2) {
-            this.takeDamage(Math.floor(drop - 3.5));
-          }
+          if (drop > 4.2) this.takeDamage(Math.floor(drop - 3.5));
           this.fallStartY = null;
         }
       } else {
@@ -1084,11 +1210,14 @@ export class GameEngine {
       else this.pos.y = 45;
     }
 
-    if (this.onGround && move.lengthSq() > 0.1 && !this.flying) {
-      this.stepTimer -= dt * (sprinting ? 1.5 : 1);
+    // Walk bobbing + footsteps
+    const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
+    if (this.onGround && horizSpeed > 0.6 && !this.flying) {
+      this.walkBob += dt * (sprinting ? 12 : 8.5);
+      this.stepTimer -= dt * (sprinting ? 1.5 : this.crouching ? 0.6 : 1);
       if (this.stepTimer <= 0) {
         this.stepTimer = 0.36;
-        sound.playStep();
+        if (!this.crouching) sound.playStep();
       }
     }
 
@@ -1109,16 +1238,24 @@ export class GameEngine {
       }
     }
 
-    this.camera.position.set(this.pos.x, this.pos.y + EYE_HEIGHT, this.pos.z);
+    this.camera.position.set(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+
+    // Animate held hand viewmodel
+    this.updateHeldVisual();
+    if (this.handSwing > 0) this.handSwing = Math.max(0, this.handSwing - dt * 5.2);
+    const swingAngle = Math.sin(this.handSwing * Math.PI) * 0.9;
+    const bobX = Math.cos(this.walkBob) * 0.025;
+    const bobY = Math.abs(Math.sin(this.walkBob)) * 0.025;
+    this.handGroup.position.set(0.46 + bobX, -0.36 - bobY - swingAngle * 0.12, -0.62 - swingAngle * 0.14);
+    this.handGroup.rotation.set(-swingAngle * 0.85, 0, swingAngle * 0.35);
   }
 
   updateMining(dt) {
     if (this.placeCooldown > 0) this.placeCooldown -= dt;
-    const origin = this.getEyeOrigin();
-    const dir = this.getLookDir();
-    const hit = this.world.raycast(origin, dir);
+    if (this.creativeBreakCooldown > 0) this.creativeBreakCooldown -= dt;
 
+    const hit = this.world.raycast(this.getEyeOrigin(), this.getLookDir());
     if (hit) {
       this.highlightMesh.visible = true;
       this.highlightMesh.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
@@ -1127,6 +1264,17 @@ export class GameEngine {
     }
 
     const miningActive = this.isControlActive() && (this.mouseDownLeft || this.touchMining);
+
+    // Creative continuous long-press break
+    if (this.worldMeta?.mode === 'creative' && this.touchMining && hit && this.creativeBreakCooldown <= 0) {
+      this.handSwing = 1.0;
+      this.breakBlockAt(hit.x, hit.y, hit.z, hit.blockId);
+      this.creativeBreakCooldown = 0.24;
+      this.crackMesh.visible = false;
+      return;
+    }
+
+    // Survival hold-to-mine with 3D crack overlay
     if (this.worldMeta?.mode === 'survival' && miningActive && hit) {
       const key = `${hit.x},${hit.y},${hit.z}`;
       if (this.miningTarget !== key) {
@@ -1136,23 +1284,33 @@ export class GameEngine {
       const def = BLOCK_DEFS[hit.blockId];
       if (!def || def.hardness === Infinity) {
         this.miningProgress = 0;
+        this.crackMesh.visible = false;
       } else {
+        if (this.handSwing <= 0.05) this.handSwing = 0.75;
         let speed = 1.0;
         const held = this.inventory[this.hotbarSlot];
         const heldDef = held ? getDef(held.id) : null;
-        if (heldDef?.toolType && def.tool === heldDef.toolType) {
-          speed = heldDef.speed || 2.5;
-        }
-        this.miningProgress += (dt * speed) / Math.max(0.15, def.hardness);
+        if (heldDef?.toolType && def.tool === heldDef.toolType) speed = heldDef.speed || 2.5;
+        this.miningProgress += (dt * speed) / Math.max(0.12, def.hardness);
+
+        // Update 3D crack mesh
+        const atlas = getTextureAtlas();
+        const stage = Math.min(4, Math.floor(this.miningProgress * 5));
+        this.crackMat.map = atlas.crackTextures[stage];
+        this.crackMesh.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+        this.crackMesh.visible = true;
+
         if (this.miningProgress >= 1) {
           this.breakBlockAt(hit.x, hit.y, hit.z, hit.blockId);
           this.miningProgress = 0;
           this.miningTarget = null;
+          this.crackMesh.visible = false;
         }
       }
     } else {
       this.miningProgress = 0;
       this.miningTarget = null;
+      this.crackMesh.visible = false;
     }
   }
 
@@ -1161,11 +1319,11 @@ export class GameEngine {
     const sunY = Math.sin(angle);
     const sunX = Math.cos(angle);
 
-    this.sunMesh.position.set(this.camera.position.x + sunX * 110, this.camera.position.y + sunY * 110, this.camera.position.z - 30);
-    this.moonMesh.position.set(this.camera.position.x - sunX * 110, this.camera.position.y - sunY * 110, this.camera.position.z + 30);
+    this.sunMesh.position.set(this.camera.position.x + sunX * 115, this.camera.position.y + sunY * 115, this.camera.position.z - 30);
+    this.moonMesh.position.set(this.camera.position.x - sunX * 115, this.camera.position.y - sunY * 115, this.camera.position.z + 30);
     this.sunLight.position.set(sunX * 60, Math.max(10, sunY * 80), -20);
 
-    const dayCol = new THREE.Color(0x7cc8f8);
+    const dayCol = new THREE.Color(this.atmosphere.weather === 'rain' ? 0x64748b : 0x7cc8f8);
     const sunsetCol = new THREE.Color(0xf97316);
     const nightCol = new THREE.Color(0x0b1026);
     const sky = new THREE.Color();
@@ -1179,24 +1337,37 @@ export class GameEngine {
       sky.copy(nightCol);
     }
 
-    this.scene.background.copy(sky);
-    this.scene.fog.color.copy(sky);
+    if (this.headUnderwater) {
+      this.scene.background.setHex(0x1d4ed8);
+      this.scene.fog.color.setHex(0x1e40af);
+      this.scene.fog.near = 2;
+      this.scene.fog.far = 22;
+    } else {
+      this.scene.background.copy(sky);
+      this.scene.fog.color.copy(sky);
+      this.scene.fog.near = this.atmosphere.weather === 'rain' ? 24 : 42;
+      this.scene.fog.far = this.atmosphere.weather === 'rain' ? 68 : 96;
+    }
 
     const daylight = THREE.MathUtils.clamp((sunY + 0.2) / 0.5, 0, 1);
-    this.sunLight.intensity = 0.15 + daylight * 0.85;
-    this.hemiLight.intensity = 0.22 + daylight * 0.62;
+    const rainDim = this.atmosphere.weather === 'rain' ? 0.72 : 1.0;
+    this.sunLight.intensity = (0.16 + daylight * 0.88) * rainDim;
+    this.hemiLight.intensity = (0.24 + daylight * 0.62) * rainDim;
+    return daylight;
   }
 
   emitHud(force = false) {
     if (!force && this.hudTimer < 0.08) return;
     this.hudTimer = 0;
+    const biomeKey = this.worldMeta ? getBiome(Math.floor(this.pos.x), Math.floor(this.pos.z), this.worldMeta.seed) : 'plains';
     const biomeNames = { plains: '平原', forest: '森林', desert: '沙漠', snow: '雪原' };
-    const biome = this.worldMeta ? biomeNames[getBiome(Math.floor(this.pos.x), Math.floor(this.pos.z), this.worldMeta.seed)] || '平原' : '';
     this.cb.onHudUpdate?.({
       health: this.health,
       hunger: this.hunger,
       mode: this.worldMeta?.mode || 'survival',
       flying: this.flying,
+      crouching: this.crouching,
+      headUnderwater: this.headUnderwater,
       touchControlsEnabled: this.touchControlsEnabled,
       inventory: this.inventory,
       hotbarSlot: this.hotbarSlot,
@@ -1206,7 +1377,7 @@ export class GameEngine {
         x: this.pos.x.toFixed(1),
         y: this.pos.y.toFixed(1),
         z: this.pos.z.toFixed(1),
-        biome,
+        biome: biomeNames[biomeKey] || '平原',
         fps: this.fps,
         chunks: this.world ? this.world.chunks.size : 0,
         players: this.remotePlayers.size + 1,
@@ -1240,13 +1411,17 @@ export class GameEngine {
       const r = 24;
       this.camera.position.set(Math.cos(this.menuAngle) * r, 35 + Math.sin(this.menuAngle * 0.7) * 2.5, Math.sin(this.menuAngle) * r);
       this.camera.lookAt(0, 22, 0);
+      this.atmosphere.update(dt, this.camera.position, 0.9, false);
       this.renderer.render(this.scene, this.camera);
       return;
     }
 
     if (this.world) {
       this.timeOfDay = (this.timeOfDay + dt / 600) % 1;
-      this.updateSky(this.timeOfDay);
+      const daylight = this.updateSky(this.timeOfDay);
+
+      const biomeKey = getBiome(Math.floor(this.pos.x), Math.floor(this.pos.z), this.worldMeta?.seed || 1);
+      this.atmosphere.update(dt, this.camera.position, daylight, biomeKey === 'snow');
 
       this.world.updateChunksAround(this.pos.x, this.pos.z, this.isTouchDevice ? 2 : 3);
       this.updatePhysics(dt);
@@ -1255,12 +1430,17 @@ export class GameEngine {
 
       const isNight = this.timeOfDay < 0.22 || this.timeOfDay > 0.78;
       if (this.mobs) {
-        this.mobs.update(dt, this.pos, isNight, this.worldMeta?.mode || 'survival', (dmg) => this.takeDamage(dmg));
+        this.mobs.update(
+          dt,
+          this.pos,
+          isNight,
+          this.worldMeta?.mode || 'survival',
+          (dmg) => this.takeDamage(dmg),
+          (cx, cy, cz) => this.detonateExplosion(cx, cy, cz, 2)
+        );
       }
 
-      for (const rp of this.remotePlayers.values()) {
-        rp.update(dt);
-      }
+      for (const rp of this.remotePlayers.values()) rp.update(dt);
 
       this.wsTimer += dt;
       if (this.wsTimer >= 0.066 && this.ws && this.ws.readyState === WebSocket.OPEN) {

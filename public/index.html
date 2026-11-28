@@ -275,10 +275,16 @@
 
   <!-- ==================== IN-GAME HUD ==================== -->
   <div id="game-hud" class="hidden">
+    <div id="underwater-tint"></div>
     <div id="damage-flash"></div>
     <div id="crosshair">+</div>
     <div id="mining-bar-wrap" class="hidden">
       <div id="mining-bar-fill"></div>
+    </div>
+
+    <!-- Floating Left-Half Virtual Joystick (dynamically positioned at touchstart) -->
+    <div id="floating-joystick" class="floating-joystick hidden">
+      <div id="floating-joystick-knob" class="floating-joystick-knob"></div>
     </div>
 
     <!-- Top Left Info -->
@@ -292,11 +298,27 @@
       <div id="debug-panel" class="debug-panel hidden"></div>
     </div>
 
-    <!-- Top Right Mobile Quick Actions -->
-    <div id="mobile-top-actions" class="mobile-top-actions hidden">
-      <button class="touch-mini-btn" id="btn-touch-inv" aria-label="背包與合成">🎒</button>
-      <button class="touch-mini-btn" id="btn-touch-chat" aria-label="聊天">💬</button>
-      <button class="touch-mini-btn" id="btn-touch-pause" aria-label="選單">☰</button>
+    <!-- Customizable Movable Touch Buttons Layer -->
+    <div id="touch-controls" class="touch-controls hidden">
+      <button class="movable-btn touch-mini-btn" id="btn-touch-inv" data-btn-id="inv" aria-label="背包與合成">🎒</button>
+      <button class="movable-btn touch-mini-btn" id="btn-touch-chat" data-btn-id="chat" aria-label="聊天">💬</button>
+      <button class="movable-btn touch-mini-btn" id="btn-touch-pause" data-btn-id="pause" aria-label="選單">☰</button>
+
+      <button class="movable-btn touch-action-btn jump-btn" id="btn-touch-jump" data-btn-id="jump">
+        ⬆️<span>跳躍</span>
+      </button>
+      <button class="movable-btn touch-action-btn crouch-btn" id="btn-touch-crouch" data-btn-id="crouch">
+        ⬇️<span>蹲下</span>
+      </button>
+    </div>
+
+    <!-- Layout Editor Banner (shown when customizing button positions) -->
+    <div id="layout-editor-bar" class="layout-editor-bar hidden">
+      <span>🎯 拖曳任何觸控按鍵到喜歡的位置</span>
+      <div class="btn-group">
+        <button class="btn btn-ghost btn-sm" id="btn-layout-reset">重設預設</button>
+        <button class="btn btn-primary btn-sm" id="btn-layout-done">✓ 完成儲存</button>
+      </div>
     </div>
 
     <!-- Chat -->
@@ -305,24 +327,6 @@
       <form id="chat-form" class="chat-form hidden">
         <input type="text" id="chat-input" maxlength="200" placeholder="輸入聊天訊息，按 Enter 發送..." />
       </form>
-    </div>
-
-    <!-- Mobile Touch Controls (Left Joystick + Right Action Pad) -->
-    <div id="touch-controls" class="touch-controls hidden">
-      <div id="touch-joystick-base" class="joystick-base">
-        <div id="touch-joystick-knob" class="joystick-knob"></div>
-      </div>
-
-      <div class="touch-actions-right">
-        <div class="touch-action-row">
-          <button class="touch-action-btn mine-btn" id="btn-touch-mine">⛏️<span>挖掘</span></button>
-          <button class="touch-action-btn place-btn" id="btn-touch-place">🧱<span>放置</span></button>
-        </div>
-        <div class="touch-action-row">
-          <button class="touch-action-btn desc-btn hidden" id="btn-touch-desc">⬇️<span>下降</span></button>
-          <button class="touch-action-btn jump-btn" id="btn-touch-jump">⬆️<span>跳躍</span></button>
-        </div>
-      </div>
     </div>
 
     <!-- Bottom Center: Vitals + Hotbar -->
@@ -338,7 +342,7 @@
 
     <!-- Bottom Right Controls Hint (Desktop only) -->
     <div class="hud-controls-hint">
-      <div><b>WASD</b> 移動 · <b>空白鍵</b> 跳躍 · <b>左鍵</b> 挖掘/攻擊</div>
+      <div><b>WASD</b> 移動 · <b>空白鍵</b> 跳躍 · <b>Shift</b> 蹲下/防摔落 · <b>左鍵</b> 挖掘/攻擊</div>
       <div><b>右鍵</b> 放置/食用/引爆TNT · <b>E</b> 背包/合成 · <b>T</b> 聊天 · <b>ESC</b> 選單</div>
     </div>
   </div>
@@ -380,7 +384,6 @@
         <button class="btn btn-primary" id="btn-resume">▶ 繼續遊戲</button>
       </div>
 
-      <!-- Live Friends Join Toggle -->
       <div id="pause-owner-controls">
         <div class="toggle-box highlight-box">
           <div>
@@ -410,12 +413,13 @@
         </div>
 
         <div class="pause-row">
-          <span class="small">調整世界時間</span>
+          <span class="small">調整時間與天氣</span>
           <div class="btn-group" style="flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" data-time="0.26">🌅 早晨</button>
             <button class="btn btn-ghost btn-sm" data-time="0.50">☀️ 正午</button>
             <button class="btn btn-ghost btn-sm" data-time="0.74">🌇 黃昏</button>
             <button class="btn btn-ghost btn-sm" data-time="0.02">🌙 夜晚</button>
+            <button class="btn btn-ghost btn-sm" id="btn-weather-toggle">🌧️ 切換雨雪</button>
           </div>
         </div>
       </div>
@@ -428,7 +432,7 @@
       <div class="toggle-box">
         <div>
           <div class="toggle-title">行動端觸控操作介面</div>
-          <div class="muted small">顯示虛擬搖桿與觸控挖掘／放置／跳躍按鍵</div>
+          <div class="muted small">左半屏浮動輪盤移動 · 右半屏短按放置攻擊／長按挖掘／拖動視角</div>
         </div>
         <label class="switch">
           <input type="checkbox" id="opt-touch-controls" />
@@ -437,6 +441,14 @@
       </div>
 
       <div class="pause-section settings-sliders">
+        <label>
+          <span>右半屏長按挖掘判定時間：<b id="val-longpress">260ms</b></span>
+          <input type="range" id="opt-longpress" min="120" max="700" step="20" value="260" />
+        </label>
+        <div class="pause-row" style="padding:8px 0 2px;background:transparent;">
+          <span class="small">觸控按鈕位置佈局</span>
+          <button class="btn btn-ghost btn-sm" id="btn-edit-layout">🎯 自訂按鍵位置</button>
+        </div>
         <label>
           <span>視野距離：<b id="val-rd">5</b> 區塊</span>
           <input type="range" id="opt-rd" min="3" max="8" value="5" />

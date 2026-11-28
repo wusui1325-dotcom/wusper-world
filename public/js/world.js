@@ -17,7 +17,7 @@ const FACES = [
   {
     dir: 'bottom',
     norm: [0, -1, 0],
-    shade: 0.58,
+    shade: 0.56,
     corners: [
       [0, 0, 0, 0, 0],
       [1, 0, 0, 1, 0],
@@ -76,9 +76,9 @@ export class VoxelWorld {
     this.scene = scene;
     this.seed = seed;
     this.terrain = terrain;
-    this.chunks = new Map(); // "cx,cz" -> { cx, cz, data, opaqueMesh, transMesh, dirty }
-    this.deltas = new Map(); // "x,y,z" -> blockId
-    this.pendingDeltas = []; // unsaved deltas queue
+    this.chunks = new Map();
+    this.deltas = new Map();
+    this.pendingDeltas = [];
     this.renderDistance = 5;
     this.atlas = getTextureAtlas();
     this.group = new THREE.Group();
@@ -106,7 +106,6 @@ export class VoxelWorld {
     if (chunk) return chunk;
 
     const data = generateChunkData(cx, cz, this.seed, this.terrain);
-    // Apply any deltas falling into this chunk
     const x0 = cx * CHUNK_SIZE;
     const z0 = cz * CHUNK_SIZE;
     for (const [k, b] of this.deltas.entries()) {
@@ -142,6 +141,12 @@ export class VoxelWorld {
     return chunk.data[idx3(lx, iy, lz)];
   }
 
+  isOpaqueOccluder(wx, wy, wz) {
+    const b = this.getBlock(wx, wy, wz);
+    const def = BLOCK_DEFS[b];
+    return !!(def && def.solid && !def.transparent);
+  }
+
   isSolid(wx, wy, wz) {
     const b = this.getBlock(wx, wy, wz);
     return !!(BLOCK_DEFS[b] && BLOCK_DEFS[b].solid);
@@ -175,17 +180,16 @@ export class VoxelWorld {
     if (chunk) {
       chunk.data[idx3(lx, iy, lz)] = blockId;
       chunk.dirty = true;
-      // Mark neighbor chunks dirty if on border
       if (lx === 0) this.markDirty(cx - 1, cz);
       if (lx === CHUNK_SIZE - 1) this.markDirty(cx + 1, cz);
       if (lz === 0) this.markDirty(cx, cz - 1);
       if (lz === CHUNK_SIZE - 1) this.markDirty(cx, cz + 1);
     }
 
-    // Manage torch / glowstone dynamic lights (capped for performance)
-    if (blockId === BLOCK.TORCH || blockId === BLOCK.GLOWSTONE) {
+    const def = BLOCK_DEFS[blockId];
+    if (def?.light) {
       if (!this.torchLights.has(dk) && this.torchLights.size < 16) {
-        const light = new THREE.PointLight(0xffb454, 1.8, 12, 1.6);
+        const light = new THREE.PointLight(0xffb85c, 2.0, 13, 1.5);
         light.position.set(ix + 0.5, iy + 0.7, iz + 0.5);
         this.group.add(light);
         this.torchLights.set(dk, light);
@@ -221,7 +225,6 @@ export class VoxelWorld {
     const pcz = Math.floor(pz / CHUNK_SIZE);
     const rd = this.renderDistance;
 
-    // Unload distant chunks
     for (const [key, chunk] of this.chunks.entries()) {
       if (Math.abs(chunk.cx - pcx) > rd + 1 || Math.abs(chunk.cz - pcz) > rd + 1) {
         if (chunk.opaqueMesh) {
@@ -236,7 +239,6 @@ export class VoxelWorld {
       }
     }
 
-    // Ensure chunks in spiral order (nearest first)
     const toCheck = [];
     for (let dx = -rd; dx <= rd; dx++) {
       for (let dz = -rd; dz <= rd; dz++) {
@@ -257,6 +259,36 @@ export class VoxelWorld {
     }
   }
 
+  // Smooth vertex Ambient Occlusion (0.62 to 1.0)
+  computeVertexAO(wx, wy, wz, norm, cx0, cy0, cz0) {
+    const [nx, ny, nz] = norm;
+    const ax = wx + nx;
+    const ay = wy + ny;
+    const az = wz + nz;
+
+    const sx = cx0 === 0 ? -1 : 1;
+    const sy = cy0 === 0 ? -1 : 1;
+    const sz = cz0 === 0 ? -1 : 1;
+
+    let s1 = 0, s2 = 0, c = 0;
+    if (ny !== 0) {
+      s1 = this.isOpaqueOccluder(ax + sx, ay, az) ? 1 : 0;
+      s2 = this.isOpaqueOccluder(ax, ay, az + sz) ? 1 : 0;
+      c = this.isOpaqueOccluder(ax + sx, ay, az + sz) ? 1 : 0;
+    } else if (nx !== 0) {
+      s1 = this.isOpaqueOccluder(ax, ay + sy, az) ? 1 : 0;
+      s2 = this.isOpaqueOccluder(ax, ay, az + sz) ? 1 : 0;
+      c = this.isOpaqueOccluder(ax, ay + sy, az + sz) ? 1 : 0;
+    } else {
+      s1 = this.isOpaqueOccluder(ax + sx, ay, az) ? 1 : 0;
+      s2 = this.isOpaqueOccluder(ax, ay + sy, az) ? 1 : 0;
+      c = this.isOpaqueOccluder(ax + sx, ay + sy, az) ? 1 : 0;
+    }
+
+    const occ = s1 && s2 ? 3 : s1 + s2 + c;
+    return [1.0, 0.86, 0.73, 0.60][occ];
+  }
+
   rebuildChunkMesh(chunk) {
     chunk.dirty = false;
     const { cx, cz, data } = chunk;
@@ -266,16 +298,42 @@ export class VoxelWorld {
     const op = { pos: [], norm: [], uv: [], col: [], idx: [] };
     const tr = { pos: [], norm: [], uv: [], col: [], idx: [] };
 
-    const pushFace = (buf, x, y, z, face, uv, shade, scale = 1, offsetX = 0, offsetY = 0, offsetZ = 0) => {
+    const pushCrossPlant = (buf, wx, y, wz, uv) => {
+      const quads = [
+        [[0.15, 0, 0.15, 0, 0], [0.85, 0, 0.85, 1, 0], [0.85, 0.9, 0.85, 1, 1], [0.15, 0.9, 0.15, 0, 1]],
+        [[0.15, 0, 0.85, 0, 0], [0.85, 0, 0.15, 1, 0], [0.85, 0.9, 0.15, 1, 1], [0.15, 0.9, 0.85, 0, 1]],
+      ];
+      for (const q of quads) {
+        const base = buf.pos.length / 3;
+        for (const [qx, qy, qz, uF, vF] of q) {
+          buf.pos.push(wx + qx, y + qy, wz + qz);
+          buf.norm.push(0, 1, 0);
+          buf.uv.push(uF ? uv.u1 : uv.u0, vF ? uv.v1 : uv.v0);
+          buf.col.push(0.92, 0.96, 0.92);
+        }
+        buf.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+    };
+
+    const pushFace = (buf, x, y, z, face, uv, shade, useAO = false, scale = 1, offsetX = 0, offsetY = 0, offsetZ = 0) => {
       const baseIndex = buf.pos.length / 3;
       const [nx, ny, nz] = face.norm;
+      const aos = [];
       for (const [cx0, cy0, cz0, uFrac, vFrac] of face.corners) {
         buf.pos.push(x + offsetX + cx0 * scale, y + offsetY + cy0 * scale, z + offsetZ + cz0 * scale);
         buf.norm.push(nx, ny, nz);
         buf.uv.push(uFrac ? uv.u1 : uv.u0, vFrac ? uv.v1 : uv.v0);
-        buf.col.push(shade, shade, shade);
+        const ao = useAO ? this.computeVertexAO(x, y, z, face.norm, cx0, cy0, cz0) : 1.0;
+        aos.push(ao);
+        const s = shade * ao;
+        buf.col.push(s, s, s);
       }
-      buf.idx.push(baseIndex, baseIndex + 1, baseIndex + 2, baseIndex, baseIndex + 2, baseIndex + 3);
+      // Flip diagonal if needed to prevent AO anisotropy
+      if (aos[0] + aos[2] < aos[1] + aos[3]) {
+        buf.idx.push(baseIndex + 1, baseIndex + 2, baseIndex + 3, baseIndex + 1, baseIndex + 3, baseIndex);
+      } else {
+        buf.idx.push(baseIndex, baseIndex + 1, baseIndex + 2, baseIndex, baseIndex + 2, baseIndex + 3);
+      }
     };
 
     for (let y = 0; y < CHUNK_HEIGHT; y++) {
@@ -289,11 +347,15 @@ export class VoxelWorld {
           const wx = ox + lx;
           const wz = oz + lz;
 
-          // Torch: slim glowing stick
+          if (def.cross) {
+            pushCrossPlant(tr, wx, y, wz, getFaceUV(b, 'side'));
+            continue;
+          }
+
           if (b === BLOCK.TORCH) {
             const uv = getFaceUV(b, 'side');
             for (const face of FACES) {
-              pushFace(tr, wx, y, wz, face, uv, 1.0, 0.24, 0.38, 0.0, 0.38);
+              pushFace(tr, wx, y, wz, face, uv, 1.08, false, 0.24, 0.38, 0.0, 0.38);
             }
             continue;
           }
@@ -305,7 +367,6 @@ export class VoxelWorld {
             const nb = this.getBlock(wx + nx, y + ny, wz + nz);
             const nDef = BLOCK_DEFS[nb];
 
-            // Cull face if neighbor is opaque, or same liquid/glass
             if (nb !== BLOCK.AIR) {
               if (!def.transparent && nDef && !nDef.transparent) continue;
               if (def.liquid && nb === b) continue;
@@ -315,8 +376,8 @@ export class VoxelWorld {
 
             const uv = getFaceUV(b, face.dir);
             let shade = face.shade;
-            if (def.light) shade = 1.05;
-            // Water surface slightly lowered
+            if (def.light) shade = 1.1;
+
             if (def.liquid && face.dir === 'top') {
               const baseIndex = targetBuf.pos.length / 3;
               for (const [cx0, cy0, cz0, uFrac, vFrac] of face.corners) {
@@ -327,7 +388,7 @@ export class VoxelWorld {
               }
               targetBuf.idx.push(baseIndex, baseIndex + 1, baseIndex + 2, baseIndex, baseIndex + 2, baseIndex + 3);
             } else {
-              pushFace(targetBuf, wx, y, wz, face, uv, shade);
+              pushFace(targetBuf, wx, y, wz, face, uv, shade, !def.transparent && !def.light);
             }
           }
         }
@@ -368,7 +429,6 @@ export class VoxelWorld {
     }
   }
 
-  // Fast DDA Voxel Raycast
   raycast(origin, dir, maxDist = 6.2) {
     let x = Math.floor(origin.x);
     let y = Math.floor(origin.y);
@@ -392,27 +452,15 @@ export class VoxelWorld {
     for (let i = 0; i < 64; i++) {
       if (tMaxX < tMaxY) {
         if (tMaxX < tMaxZ) {
-          dist = tMaxX;
-          x += stepX;
-          tMaxX += tDeltaX;
-          normal = [-stepX, 0, 0];
+          dist = tMaxX; x += stepX; tMaxX += tDeltaX; normal = [-stepX, 0, 0];
         } else {
-          dist = tMaxZ;
-          z += stepZ;
-          tMaxZ += tDeltaZ;
-          normal = [0, 0, -stepZ];
+          dist = tMaxZ; z += stepZ; tMaxZ += tDeltaZ; normal = [0, 0, -stepZ];
         }
       } else {
         if (tMaxY < tMaxZ) {
-          dist = tMaxY;
-          y += stepY;
-          tMaxY += tDeltaY;
-          normal = [0, -stepY, 0];
+          dist = tMaxY; y += stepY; tMaxY += tDeltaY; normal = [0, -stepY, 0];
         } else {
-          dist = tMaxZ;
-          z += stepZ;
-          tMaxZ += tDeltaZ;
-          normal = [0, 0, -stepZ];
+          dist = tMaxZ; z += stepZ; tMaxZ += tDeltaZ; normal = [0, 0, -stepZ];
         }
       }
 
@@ -420,11 +468,7 @@ export class VoxelWorld {
       const b = this.getBlock(x, y, z);
       if (b !== BLOCK.AIR && b !== BLOCK.WATER) {
         return {
-          x,
-          y,
-          z,
-          blockId: b,
-          normal,
+          x, y, z, blockId: b, normal,
           placePos: [x + normal[0], y + normal[1], z + normal[2]],
           dist,
         };
@@ -435,19 +479,11 @@ export class VoxelWorld {
 
   dispose() {
     for (const chunk of this.chunks.values()) {
-      if (chunk.opaqueMesh) {
-        this.group.remove(chunk.opaqueMesh);
-        chunk.opaqueMesh.geometry.dispose();
-      }
-      if (chunk.transMesh) {
-        this.group.remove(chunk.transMesh);
-        chunk.transMesh.geometry.dispose();
-      }
+      if (chunk.opaqueMesh) { this.group.remove(chunk.opaqueMesh); chunk.opaqueMesh.geometry.dispose(); }
+      if (chunk.transMesh) { this.group.remove(chunk.transMesh); chunk.transMesh.geometry.dispose(); }
     }
     this.chunks.clear();
-    for (const light of this.torchLights.values()) {
-      this.group.remove(light);
-    }
+    for (const light of this.torchLights.values()) this.group.remove(light);
     this.torchLights.clear();
     this.scene.remove(this.group);
   }

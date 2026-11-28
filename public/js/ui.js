@@ -6,8 +6,42 @@ import { sound } from './audio.js';
 const $ = (id) => document.getElementById(id);
 const atlas = getTextureAtlas();
 
+const LAYOUT_KEY = 'wusper_world_touch_layout_v1';
+const DEFAULT_LAYOUT = {
+  inv: { x: 74, y: 7 },
+  chat: { x: 84, y: 7 },
+  pause: { x: 94, y: 7 },
+  jump: { x: 90, y: 72 },
+  crouch: { x: 78, y: 76 },
+};
+
+let touchLayout = loadTouchLayout();
 let selectedSwapSlot = -1;
 let currentWorldMeta = null;
+let weatherRain = false;
+
+function loadTouchLayout() {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY);
+    if (raw) return { ...DEFAULT_LAYOUT, ...JSON.parse(raw) };
+  } catch {}
+  return JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+}
+
+function saveTouchLayout() {
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify(touchLayout));
+}
+
+function applyTouchLayout() {
+  document.querySelectorAll('.movable-btn').forEach((btn) => {
+    const id = btn.dataset.btnId;
+    const pos = touchLayout[id] || DEFAULT_LAYOUT[id];
+    if (pos) {
+      btn.style.left = `${pos.x}%`;
+      btn.style.top = `${pos.y}%`;
+    }
+  });
+}
 
 function toast(msg, isError = false) {
   const el = document.createElement('div');
@@ -35,6 +69,19 @@ const engine = new GameEngine($('game-canvas'), {
   onHudUpdate: renderHud,
   onChatMessage: appendChat,
   onPlayersChange: renderPlayersList,
+  onFloatingJoystick: (j) => {
+    const el = $('floating-joystick');
+    const knob = $('floating-joystick-knob');
+    if (!j.active) {
+      el.classList.add('hidden');
+      knob.style.transform = 'translate(0px, 0px)';
+    } else {
+      el.classList.remove('hidden');
+      el.style.left = `${j.originX}px`;
+      el.style.top = `${j.originY}px`;
+      knob.style.transform = `translate(${j.knobX}px, ${j.knobY}px)`;
+    }
+  },
   onPauseToggle: (paused) => {
     $('pause-menu').classList.toggle('hidden', !paused);
     if (paused) syncPauseMenu();
@@ -66,76 +113,26 @@ const engine = new GameEngine($('game-canvas'), {
   },
 });
 
-// ==================== MOBILE TOUCH CONTROLS ====================
+// ==================== MOVABLE TOUCH CONTROLS & LAYOUT EDITOR ====================
 function syncTouchControlsVisibility() {
-  const show = engine.touchControlsEnabled;
+  const show = engine.touchControlsEnabled || engine.layoutEditing;
   $('touch-controls').classList.toggle('hidden', !show);
-  $('mobile-top-actions').classList.toggle('hidden', !show);
-  $('opt-touch-controls').checked = show;
+  $('opt-touch-controls').checked = engine.touchControlsEnabled;
+  applyTouchLayout();
 }
 
-// Virtual Joystick
-(function initJoystick() {
-  const base = $('touch-joystick-base');
-  const knob = $('touch-joystick-knob');
-  let joyTouchId = null;
-  const maxDist = 38;
-
-  const updateKnob = (clientX, clientY) => {
-    const rect = base.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    let dx = clientX - cx;
-    let dy = clientY - cy;
-    const dist = Math.hypot(dx, dy);
-    if (dist > maxDist) {
-      dx = (dx / dist) * maxDist;
-      dy = (dy / dist) * maxDist;
-    }
-    knob.style.transform = `translate(${dx}px, ${dy}px)`;
-    engine.setTouchMove(dx / maxDist, -dy / maxDist);
-  };
-
-  base.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-    if (joyTouchId !== null) return;
-    const t = e.changedTouches[0];
-    joyTouchId = t.identifier;
-    updateKnob(t.clientX, t.clientY);
-  }, { passive: false });
-
-  base.addEventListener('touchmove', (e) => {
-    e.preventDefault();
-    for (const t of e.changedTouches) {
-      if (t.identifier === joyTouchId) {
-        updateKnob(t.clientX, t.clientY);
-        break;
-      }
-    }
-  }, { passive: false });
-
-  const resetJoy = (e) => {
-    for (const t of e.changedTouches) {
-      if (t.identifier === joyTouchId) {
-        joyTouchId = null;
-        knob.style.transform = 'translate(0px, 0px)';
-        engine.setTouchMove(0, 0);
-        break;
-      }
-    }
-  };
-  base.addEventListener('touchend', resetJoy, { passive: true });
-  base.addEventListener('touchcancel', resetJoy, { passive: true });
-})();
-
-function bindHoldTouchButton(el, onDown, onUp) {
+function bindHoldActionBtn(el, onDown, onUp) {
   const down = (e) => {
+    if (engine.layoutEditing) return;
     e.preventDefault();
+    e.stopPropagation();
     el.classList.add('pressed');
     onDown();
   };
   const up = (e) => {
+    if (engine.layoutEditing) return;
     e.preventDefault();
+    e.stopPropagation();
     el.classList.remove('pressed');
     onUp();
   };
@@ -147,42 +144,110 @@ function bindHoldTouchButton(el, onDown, onUp) {
   el.addEventListener('mouseleave', up);
 }
 
-bindHoldTouchButton(
-  $('btn-touch-mine'),
-  () => engine.setTouchMining(true),
-  () => engine.setTouchMining(false)
-);
-
-bindHoldTouchButton(
+bindHoldActionBtn(
   $('btn-touch-jump'),
   () => engine.setTouchJump(true),
   () => engine.setTouchJump(false)
 );
 
-bindHoldTouchButton(
-  $('btn-touch-desc'),
-  () => engine.setTouchDescend(true),
-  () => engine.setTouchDescend(false)
+bindHoldActionBtn(
+  $('btn-touch-crouch'),
+  () => engine.setTouchCrouch(true),
+  () => engine.setTouchCrouch(false)
 );
 
-const placeBtn = $('btn-touch-place');
-placeBtn.addEventListener('touchstart', (e) => {
-  e.preventDefault();
-  placeBtn.classList.add('pressed');
-  engine.triggerTouchPlace();
-}, { passive: false });
-placeBtn.addEventListener('touchend', () => placeBtn.classList.remove('pressed'), { passive: true });
-placeBtn.addEventListener('click', (e) => {
-  if (e.pointerType === 'mouse' || e.detail > 0) engine.triggerTouchPlace();
+$('btn-touch-inv').addEventListener('click', (e) => {
+  if (engine.layoutEditing) return;
+  e.stopPropagation();
+  engine.toggleInventory();
+});
+$('btn-touch-chat').addEventListener('click', (e) => {
+  if (engine.layoutEditing) return;
+  e.stopPropagation();
+  engine.toggleChat();
+});
+$('btn-touch-pause').addEventListener('click', (e) => {
+  if (engine.layoutEditing) return;
+  e.stopPropagation();
+  engine.togglePause();
 });
 
-$('btn-touch-inv').addEventListener('click', () => engine.toggleInventory());
-$('btn-touch-chat').addEventListener('click', () => engine.toggleChat());
-$('btn-touch-pause').addEventListener('click', () => engine.togglePause());
+// Drag-to-position logic for Layout Editor mode
+let draggingBtn = null;
+document.querySelectorAll('.movable-btn').forEach((btn) => {
+  const startDrag = (clientX, clientY) => {
+    if (!engine.layoutEditing) return;
+    draggingBtn = btn;
+    updateDragPos(clientX, clientY);
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    if (!engine.layoutEditing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    btn.setPointerCapture?.(e.pointerId);
+    startDrag(e.clientX, e.clientY);
+  });
+  btn.addEventListener('pointermove', (e) => {
+    if (!engine.layoutEditing || draggingBtn !== btn) return;
+    e.preventDefault();
+    updateDragPos(e.clientX, e.clientY);
+  });
+  btn.addEventListener('pointerup', () => {
+    if (draggingBtn === btn) draggingBtn = null;
+  });
+  btn.addEventListener('pointercancel', () => {
+    if (draggingBtn === btn) draggingBtn = null;
+  });
+});
+
+function updateDragPos(clientX, clientY) {
+  if (!draggingBtn) return;
+  const xPct = Math.max(5, Math.min(95, (clientX / window.innerWidth) * 100));
+  const yPct = Math.max(5, Math.min(92, (clientY / window.innerHeight) * 100));
+  const id = draggingBtn.dataset.btnId;
+  touchLayout[id] = { x: Number(xPct.toFixed(1)), y: Number(yPct.toFixed(1)) };
+  draggingBtn.style.left = `${xPct}%`;
+  draggingBtn.style.top = `${yPct}%`;
+}
+
+$('btn-edit-layout').addEventListener('click', () => {
+  engine.layoutEditing = true;
+  if (!engine.touchControlsEnabled) {
+    engine.setTouchControlsEnabled(true);
+  }
+  $('pause-menu').classList.add('hidden');
+  $('layout-editor-bar').classList.remove('hidden');
+  $('touch-controls').classList.add('editing');
+  syncTouchControlsVisibility();
+});
+
+$('btn-layout-reset').addEventListener('click', () => {
+  touchLayout = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+  applyTouchLayout();
+  saveTouchLayout();
+  toast('已重設為預設按鍵位置');
+});
+
+$('btn-layout-done').addEventListener('click', () => {
+  saveTouchLayout();
+  engine.layoutEditing = false;
+  draggingBtn = null;
+  $('layout-editor-bar').classList.add('hidden');
+  $('touch-controls').classList.remove('editing');
+  $('pause-menu').classList.remove('hidden');
+  syncPauseMenu();
+  toast('觸控按鍵佈局已儲存！');
+});
 
 $('opt-touch-controls').addEventListener('change', (e) => {
   engine.setTouchControlsEnabled(e.target.checked);
   syncTouchControlsVisibility();
+});
+
+$('opt-longpress').addEventListener('input', (e) => {
+  const ms = Number(e.target.value);
+  $('val-longpress').textContent = `${ms}ms`;
+  engine.setLongPressMs(ms);
 });
 
 // ==================== NAVIGATION ====================
@@ -196,10 +261,7 @@ function switchTab(tabName) {
 }
 
 document.querySelectorAll('.nav-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    sound.playClick();
-    switchTab(btn.dataset.tab);
-  });
+  btn.addEventListener('click', () => { sound.playClick(); switchTab(btn.dataset.tab); });
 });
 
 $('btn-goto-create').addEventListener('click', () => switchTab('create'));
@@ -254,31 +316,17 @@ $('login-form').addEventListener('submit', async (e) => {
   try {
     await api.login($('login-username').value.trim(), $('login-password').value);
     toast('登入成功！歡迎回來');
-    renderHeaderAccount();
-    renderAccountTab();
-    loadSaves();
-    loadFriends();
-  } catch (err) {
-    toast(err.message, true);
-  }
+    renderHeaderAccount(); renderAccountTab(); loadSaves(); loadFriends();
+  } catch (err) { toast(err.message, true); }
 });
 
 $('register-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
-    await api.register(
-      $('reg-username').value.trim(),
-      $('reg-password').value,
-      $('reg-display').value.trim(),
-      $('reg-color').value
-    );
+    await api.register($('reg-username').value.trim(), $('reg-password').value, $('reg-display').value.trim(), $('reg-color').value);
     toast('帳號創建成功！已自動登入');
-    renderHeaderAccount();
-    renderAccountTab();
-    loadSaves();
-  } catch (err) {
-    toast(err.message, true);
-  }
+    renderHeaderAccount(); renderAccountTab(); loadSaves();
+  } catch (err) { toast(err.message, true); }
 });
 
 $('profile-form').addEventListener('submit', async (e) => {
@@ -286,19 +334,14 @@ $('profile-form').addEventListener('submit', async (e) => {
   try {
     await api.updateProfile($('prof-display').value.trim(), $('prof-color').value);
     toast('個人資料已更新');
-    renderHeaderAccount();
-    renderAccountTab();
-  } catch (err) {
-    toast(err.message, true);
-  }
+    renderHeaderAccount(); renderAccountTab();
+  } catch (err) { toast(err.message, true); }
 });
 
 $('btn-logout').addEventListener('click', async () => {
   await api.logout();
   toast('已登出帳號');
-  renderHeaderAccount();
-  renderAccountTab();
-  loadSaves();
+  renderHeaderAccount(); renderAccountTab(); loadSaves();
 });
 
 // ==================== SAVES TAB ====================
@@ -353,13 +396,8 @@ async function loadSaves() {
     listEl.querySelectorAll('[data-del]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (!confirm(`確定要刪除世界「${btn.dataset.name}」嗎？此動作無法復原。`)) return;
-        try {
-          await api.deleteWorld(btn.dataset.del);
-          toast('世界已刪除');
-          loadSaves();
-        } catch (err) {
-          toast(err.message, true);
-        }
+        try { await api.deleteWorld(btn.dataset.del); toast('世界已刪除'); loadSaves(); }
+        catch (err) { toast(err.message, true); }
       });
     });
   } catch (err) {
@@ -389,9 +427,7 @@ $('create-world-form').addEventListener('submit', async (e) => {
     });
     toast(`世界「${world.name}」創建完成！`);
     await enterWorld(world.id);
-  } catch (err) {
-    toast(err.message, true);
-  }
+  } catch (err) { toast(err.message, true); }
 });
 
 // ==================== JOIN WORLD TAB ====================
@@ -431,27 +467,19 @@ async function loadJoinWorlds() {
     el.querySelectorAll('[data-join-id]').forEach((b) => {
       b.addEventListener('click', () => enterWorld(b.dataset.joinId));
     });
-  } catch (err) {
-    el.innerHTML = `<div class="empty-box">${escapeHtml(err.message)}</div>`;
-  }
+  } catch (err) { el.innerHTML = `<div class="empty-box">${escapeHtml(err.message)}</div>`; }
 }
 
 $('btn-refresh-join').addEventListener('click', loadJoinWorlds);
 
 $('join-code-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!api.user) {
-    toast('請先登入帳號才能加入多人世界', true);
-    switchTab('account');
-    return;
-  }
+  if (!api.user) { toast('請先登入帳號才能加入多人世界', true); switchTab('account'); return; }
   try {
     const { world } = await api.joinWorldByCode($('join-code-input').value.trim());
     toast(`正在加入 ${world.ownerName} 的世界「${world.name}」...`);
     await enterWorld(world.id);
-  } catch (err) {
-    toast(err.message, true);
-  }
+  } catch (err) { toast(err.message, true); }
 });
 
 // ==================== FRIENDS TAB ====================
@@ -467,14 +495,9 @@ async function loadFriends() {
 
   try {
     const { friends, incoming, outgoing } = await api.getFriends();
-
     const badge = $('friend-req-badge');
-    if (incoming.length > 0) {
-      badge.textContent = incoming.length;
-      badge.classList.remove('hidden');
-    } else {
-      badge.classList.add('hidden');
-    }
+    badge.textContent = incoming.length;
+    badge.classList.toggle('hidden', incoming.length === 0);
 
     $('friend-requests-section').classList.toggle('hidden', incoming.length === 0);
     $('friend-requests-list').innerHTML = incoming
@@ -497,18 +520,10 @@ async function loadFriends() {
       .join('');
 
     $('friend-requests-list').querySelectorAll('[data-accept]').forEach((b) => {
-      b.addEventListener('click', async () => {
-        await api.respondFriendRequest(b.dataset.accept, 'accept');
-        toast('已接受好友邀請！');
-        loadFriends();
-      });
+      b.addEventListener('click', async () => { await api.respondFriendRequest(b.dataset.accept, 'accept'); toast('已接受好友邀請！'); loadFriends(); });
     });
     $('friend-requests-list').querySelectorAll('[data-reject]').forEach((b) => {
-      b.addEventListener('click', async () => {
-        await api.respondFriendRequest(b.dataset.reject, 'reject');
-        toast('已拒絕邀請');
-        loadFriends();
-      });
+      b.addEventListener('click', async () => { await api.respondFriendRequest(b.dataset.reject, 'reject'); toast('已拒絕邀請'); loadFriends(); });
     });
 
     if (friends.length === 0) {
@@ -519,9 +534,7 @@ async function loadFriends() {
           const dotClass = f.inWorld ? 'status-playing' : f.online ? 'status-online' : 'status-offline';
           const statusText = f.inWorld
             ? `正在遊玩「${escapeHtml(f.activeWorld.name)}」（${f.activeWorld.mode === 'creative' ? '創造' : '生存'}）${f.canJoin ? '' : ' · 未開放加入'}`
-            : f.online
-            ? '在線（主選單）'
-            : '離線';
+            : f.online ? '在線（主選單）' : '離線';
           return `
             <div class="friend-row">
               <div class="friend-info">
@@ -567,13 +580,10 @@ async function loadFriends() {
       </div>`
       )
       .join('');
-  } catch (err) {
-    toast(err.message, true);
-  }
+  } catch (err) { toast(err.message, true); }
 }
 
 $('btn-refresh-friends').addEventListener('click', loadFriends);
-
 $('add-friend-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
@@ -581,9 +591,7 @@ $('add-friend-form').addEventListener('submit', async (e) => {
     toast(res.message || '已發送好友邀請');
     $('add-friend-input').value = '';
     loadFriends();
-  } catch (err) {
-    toast(err.message, true);
-  }
+  } catch (err) { toast(err.message, true); }
 });
 
 // ==================== ENTER WORLD ====================
@@ -600,12 +608,10 @@ async function enterWorld(worldId) {
     appendChat({
       system: true,
       text: engine.touchControlsEnabled
-        ? `歡迎進入「${data.world.name}」（左下搖桿移動、滑動螢幕轉視角、點擊右上角 🎒/☰ 管理）`
-        : `歡迎進入「${data.world.name}」（按 E 開啟背包/合成，按 ESC 開啟選單）`,
+        ? `歡迎進入「${data.world.name}」（左半屏拖動移動 · 右半屏短按放置攻擊／長按挖掘／拖動視角）`
+        : `歡迎進入「${data.world.name}」（按 E 開啟背包/合成，按 Shift 蹲下防摔落，按 ESC 開啟選單）`,
     });
-  } catch (err) {
-    toast(err.message, true);
-  }
+  } catch (err) { toast(err.message, true); }
 }
 
 function updateHudWorldPill() {
@@ -629,6 +635,8 @@ $('hud-world-code').addEventListener('click', () => {
 
 // ==================== HUD RENDERING ====================
 function renderHud(state) {
+  $('underwater-tint').classList.toggle('active', !!state.headUnderwater);
+
   const mb = $('mining-bar-wrap');
   if (state.miningProgress > 0.02) {
     mb.classList.remove('hidden');
@@ -640,10 +648,13 @@ function renderHud(state) {
   const isCreative = state.mode === 'creative';
   $('survival-bars').classList.toggle('hidden', isCreative);
   $('creative-badge').classList.toggle('hidden', !isCreative);
-  $('btn-touch-desc').classList.toggle('hidden', !state.flying);
+
+  // Update Crouch button label when flying
+  const crouchLabel = $('btn-touch-crouch')?.querySelector('span');
+  if (crouchLabel) crouchLabel.textContent = state.flying ? '下降' : '蹲下';
 
   if (isCreative) {
-    $('creative-badge').textContent = state.flying ? '🪽 飛行中（上升 / 下降）' : '🪽 創造模式（連按跳躍飛行）';
+    $('creative-badge').textContent = state.flying ? '🪽 飛行中（跳躍上升 / 蹲下下降）' : '🪽 創造模式（連按跳躍飛行）';
   } else {
     const fullHearts = Math.ceil(state.health / 2);
     const fullFood = Math.ceil(state.hunger / 2);
@@ -669,29 +680,26 @@ function renderHud(state) {
   dbg.classList.toggle('hidden', !state.debugOpen);
   if (state.debugOpen) {
     dbg.innerHTML = `
-      <div>XYZ: ${state.debug.x} / ${state.debug.y} / ${state.debug.z}</div>
+      <div>XYZ: ${state.debug.x} / ${state.debug.y} / ${state.debug.z} ${state.crouching ? '[潛行]' : ''}</div>
       <div>生態域: ${state.debug.biome} | 時間: ${state.debug.timeStr}</div>
       <div>FPS: ${state.debug.fps} | 區塊: ${state.debug.chunks} | 玩家: ${state.debug.players}</div>
     `;
   }
 }
 
-// Tappable / clickable hotbar delegation
 $('hotbar').addEventListener('pointerdown', (e) => {
   const slotEl = e.target.closest('[data-hotbar]');
   if (!slotEl) return;
   e.preventDefault();
+  e.stopPropagation();
   engine.selectHotbarSlot(Number(slotEl.dataset.hotbar));
 });
 
 function appendChat(msg) {
   const el = document.createElement('div');
   el.className = 'chat-msg' + (msg.system ? ' system' : '');
-  if (msg.system) {
-    el.textContent = msg.text;
-  } else {
-    el.innerHTML = `<b style="color:${escapeHtml(msg.avatarColor || '#4ade80')}">${escapeHtml(msg.displayName)}</b>: ${escapeHtml(msg.text)}`;
-  }
+  if (msg.system) el.textContent = msg.text;
+  else el.innerHTML = `<b style="color:${escapeHtml(msg.avatarColor || '#4ade80')}">${escapeHtml(msg.displayName)}</b>: ${escapeHtml(msg.text)}`;
   const list = $('chat-messages');
   list.appendChild(el);
   while (list.children.length > 8) list.removeChild(list.firstChild);
@@ -749,12 +757,8 @@ function renderInventoryModal() {
   $('inv-survival-view').querySelectorAll('[data-slot]').forEach((el) => {
     el.addEventListener('click', () => {
       const idx = Number(el.dataset.slot);
-      if (selectedSwapSlot === -1) {
-        selectedSwapSlot = idx;
-      } else {
-        engine.swapSlots(selectedSwapSlot, idx);
-        selectedSwapSlot = -1;
-      }
+      if (selectedSwapSlot === -1) selectedSwapSlot = idx;
+      else { engine.swapSlots(selectedSwapSlot, idx); selectedSwapSlot = -1; }
       renderInventoryModal();
     });
   });
@@ -779,17 +783,13 @@ function renderInventoryModal() {
   }).join('');
 
   $('crafting-list').querySelectorAll('[data-craft]').forEach((b) => {
-    b.addEventListener('click', () => {
-      if (engine.craft(b.dataset.craft)) {
-        renderInventoryModal();
-      }
-    });
+    b.addEventListener('click', () => { if (engine.craft(b.dataset.craft)) renderInventoryModal(); });
   });
 }
 
 $('btn-close-inv').addEventListener('click', () => engine.toggleInventory(false));
 
-// ==================== PAUSE MENU (ESC / ☰) ====================
+// ==================== PAUSE MENU ====================
 function syncPauseMenu() {
   if (!currentWorldMeta) return;
   $('pause-world-title').textContent = currentWorldMeta.name;
@@ -798,6 +798,8 @@ function syncPauseMenu() {
   $('pause-allow-friends').checked = !!currentWorldMeta.allowFriendsJoin;
   $('pause-owner-controls').classList.toggle('hidden', !currentWorldMeta.isOwner || currentWorldMeta.isLocal);
   $('opt-touch-controls').checked = engine.touchControlsEnabled;
+  $('opt-longpress').value = engine.longPressMs;
+  $('val-longpress').textContent = `${engine.longPressMs}ms`;
 }
 
 function renderPlayersList(players) {
@@ -825,10 +827,7 @@ $('pause-allow-friends').addEventListener('change', async (e) => {
       updateHudWorldPill();
       toast(allow ? '已開啟「允許好友加入此世界」' : '已關閉「允許好友加入此世界」');
     }
-  } catch (err) {
-    e.target.checked = !allow;
-    toast(err.message, true);
-  }
+  } catch (err) { e.target.checked = !allow; toast(err.message, true); }
 });
 
 $('btn-copy-code').addEventListener('click', () => {
@@ -849,42 +848,31 @@ async function switchWorldMode(mode) {
       currentWorldMeta = res.world;
       engine.worldMeta = res.world;
       if (mode === 'survival') engine.flying = false;
-      updateHudWorldPill();
-      syncPauseMenu();
-      engine.emitHud(true);
+      updateHudWorldPill(); syncPauseMenu(); engine.emitHud(true);
       toast(`已切換為${mode === 'creative' ? '創造' : '生存'}模式`);
     }
-  } catch (err) {
-    toast(err.message, true);
-  }
+  } catch (err) { toast(err.message, true); }
 }
 
 document.querySelectorAll('[data-time]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    engine.setTimeOfDay(Number(btn.dataset.time));
-    toast('已調整世界時間');
-  });
+  btn.addEventListener('click', () => { engine.setTimeOfDay(Number(btn.dataset.time)); toast('已調整世界時間'); });
 });
 
-$('opt-rd').addEventListener('input', (e) => {
-  $('val-rd').textContent = e.target.value;
-  engine.setRenderDistance(e.target.value);
-});
-$('opt-sens').addEventListener('input', (e) => {
-  $('val-sens').textContent = e.target.value;
-  engine.setSensitivity(e.target.value);
-});
-$('opt-vol').addEventListener('input', (e) => {
-  $('val-vol').textContent = `${e.target.value}%`;
-  sound.setVolume(Number(e.target.value) / 100);
+$('btn-weather-toggle').addEventListener('click', () => {
+  weatherRain = !weatherRain;
+  engine.setWeather(weatherRain ? 'rain' : 'clear');
+  toast(weatherRain ? '天氣已切換為雨雪' : '天氣已切換為晴天');
 });
 
-$('btn-save-now').addEventListener('click', async () => {
-  await engine.saveNow();
-  toast('世界存檔已完成！');
-});
+$('opt-rd').addEventListener('input', (e) => { $('val-rd').textContent = e.target.value; engine.setRenderDistance(e.target.value); });
+$('opt-sens').addEventListener('input', (e) => { $('val-sens').textContent = e.target.value; engine.setSensitivity(e.target.value); });
+$('opt-vol').addEventListener('input', (e) => { $('val-vol').textContent = `${e.target.value}%`; sound.setVolume(Number(e.target.value) / 100); });
+$('btn-save-now').addEventListener('click', async () => { await engine.saveNow(); toast('世界存檔已完成！'); });
 
 async function backToMainMenu() {
+  engine.layoutEditing = false;
+  $('layout-editor-bar').classList.add('hidden');
+  $('touch-controls').classList.remove('editing');
   await engine.exitToMenu();
   $('game-hud').classList.add('hidden');
   $('pause-menu').classList.add('hidden');
@@ -900,6 +888,7 @@ $('btn-respawn').addEventListener('click', () => engine.respawn());
 
 // ==================== BOOTSTRAP ====================
 (async function init() {
+  applyTouchLayout();
   syncTouchControlsVisibility();
   await api.me();
   renderHeaderAccount();

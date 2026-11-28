@@ -38,25 +38,21 @@ export class RemotePlayer {
     const pantsMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111827 });
 
-    // Legs
     const legGeo = new THREE.BoxGeometry(0.24, 0.65, 0.24);
     this.leftLeg = new THREE.Mesh(legGeo, pantsMat);
     this.leftLeg.position.set(-0.14, 0.325, 0);
     this.rightLeg = new THREE.Mesh(legGeo, pantsMat);
     this.rightLeg.position.set(0.14, 0.325, 0);
 
-    // Torso
     this.body = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.68, 0.28), shirtMat);
     this.body.position.set(0, 0.99, 0);
 
-    // Arms
     const armGeo = new THREE.BoxGeometry(0.2, 0.62, 0.2);
     this.leftArm = new THREE.Mesh(armGeo, shirtMat);
     this.leftArm.position.set(-0.37, 0.99, 0);
     this.rightArm = new THREE.Mesh(armGeo, shirtMat);
     this.rightArm.position.set(0.37, 0.99, 0);
 
-    // Head
     this.headGroup = new THREE.Group();
     this.headGroup.position.set(0, 1.56, 0);
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.46), skinMat);
@@ -66,7 +62,6 @@ export class RemotePlayer {
     eyeR.position.set(0.1, 0.04, -0.23);
     this.headGroup.add(head, eyeL, eyeR);
 
-    // Nametag
     const tag = makeNametagSprite(this.displayName, '#f8fafc');
     tag.position.set(0, 2.15, 0);
 
@@ -91,7 +86,6 @@ export class RemotePlayer {
     this.group.position.lerp(this.targetPos, Math.min(1, dt * 12));
     const speed = prev.distanceTo(this.group.position) / Math.max(dt, 0.001);
 
-    // Smooth yaw
     let dy = this.targetYaw - this.group.rotation.y;
     while (dy > Math.PI) dy -= Math.PI * 2;
     while (dy < -Math.PI) dy += Math.PI * 2;
@@ -143,6 +137,25 @@ export class MobManager {
         group.add(leg);
       }
       group.add(body, head, snout);
+    } else if (type === 'cow') {
+      const brown = new THREE.MeshLambertMaterial({ color: 0x5c3a21 });
+      const spot = new THREE.MeshLambertMaterial({ color: 0xe5e7eb });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.6, 1.1), brown);
+      body.position.y = 0.72;
+      const patch = new THREE.Mesh(new THREE.BoxGeometry(0.77, 0.32, 0.42), spot);
+      patch.position.set(0, 0.78, 0.1);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.46), brown);
+      head.position.set(0, 0.95, -0.68);
+      const hornGeo = new THREE.BoxGeometry(0.08, 0.16, 0.08);
+      const hL = new THREE.Mesh(hornGeo, spot); hL.position.set(-0.22, 1.2, -0.68);
+      const hR = new THREE.Mesh(hornGeo, spot); hR.position.set(0.22, 1.2, -0.68);
+      const legGeo = new THREE.BoxGeometry(0.18, 0.46, 0.18);
+      for (const [lx, lz] of [[-0.24, -0.38], [0.24, -0.38], [-0.24, 0.38], [0.24, 0.38]]) {
+        const leg = new THREE.Mesh(legGeo, brown);
+        leg.position.set(lx, 0.23, lz);
+        group.add(leg);
+      }
+      group.add(body, patch, head, hL, hR);
     } else if (type === 'sheep') {
       const wool = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
       const skin = new THREE.MeshLambertMaterial({ color: 0xd6b89c });
@@ -157,6 +170,23 @@ export class MobManager {
         group.add(leg);
       }
       group.add(body, head);
+    } else if (type === 'creeper') {
+      const green = new THREE.MeshLambertMaterial({ color: 0x3ba832 });
+      const dark = new THREE.MeshBasicMaterial({ color: 0x111827 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.85, 0.32), green);
+      body.position.y = 0.85;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.48, 0.48), green);
+      head.position.y = 1.5;
+      const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.04), dark); eyeL.position.set(-0.11, 1.56, -0.24);
+      const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.04), dark); eyeR.position.set(0.11, 1.56, -0.24);
+      const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.04), dark); mouth.position.set(0, 1.4, -0.24);
+      const legGeo = new THREE.BoxGeometry(0.22, 0.42, 0.22);
+      for (const [lx, lz] of [[-0.14, -0.18], [0.14, -0.18], [-0.14, 0.18], [0.14, 0.18]]) {
+        const leg = new THREE.Mesh(legGeo, green);
+        leg.position.set(lx, 0.21, lz);
+        group.add(leg);
+      }
+      group.add(body, head, eyeL, eyeR, mouth);
     } else if (type === 'zombie') {
       const skin = new THREE.MeshLambertMaterial({ color: 0x4d7c3f });
       const shirt = new THREE.MeshLambertMaterial({ color: 0x2563eb });
@@ -166,16 +196,13 @@ export class MobManager {
       const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.46), skin);
       head.position.y = 1.56;
       const armGeo = new THREE.BoxGeometry(0.18, 0.18, 0.62);
-      const armL = new THREE.Mesh(armGeo, skin);
-      armL.position.set(-0.36, 1.2, -0.32);
-      const armR = new THREE.Mesh(armGeo, skin);
-      armR.position.set(0.36, 1.2, -0.32);
+      const armL = new THREE.Mesh(armGeo, skin); armL.position.set(-0.36, 1.2, -0.32);
+      const armR = new THREE.Mesh(armGeo, skin); armR.position.set(0.36, 1.2, -0.32);
       const legGeo = new THREE.BoxGeometry(0.22, 0.66, 0.22);
       const legL = new THREE.Mesh(legGeo, pants); legL.position.set(-0.14, 0.33, 0);
       const legR = new THREE.Mesh(legGeo, pants); legR.position.set(0.14, 0.33, 0);
       group.add(body, head, armL, armR, legL, legR);
     } else {
-      // Slime
       const outer = new THREE.Mesh(
         new THREE.BoxGeometry(0.85, 0.85, 0.85),
         new THREE.MeshLambertMaterial({ color: 0x4ade80, transparent: true, opacity: 0.78 })
@@ -189,13 +216,12 @@ export class MobManager {
   }
 
   spawnNear(playerPos, isNight, mode) {
-    if (this.mobs.length >= 12) return;
+    if (this.mobs.length >= 14) return;
     const angle = Math.random() * Math.PI * 2;
     const dist = 14 + Math.random() * 18;
     const x = Math.floor(playerPos.x + Math.cos(angle) * dist);
     const z = Math.floor(playerPos.z + Math.sin(angle) * dist);
 
-    // Find ground Y
     let groundY = -1;
     for (let y = 58; y > 5; y--) {
       if (this.world.isSolid(x, y, z) && !this.world.isSolid(x, y + 1, z) && !this.world.isLiquid(x, y + 1, z)) {
@@ -205,8 +231,15 @@ export class MobManager {
     }
     if (groundY < 0) return;
 
-    const hostile = isNight && mode === 'survival' && Math.random() < 0.6;
-    const type = hostile ? (Math.random() < 0.65 ? 'zombie' : 'slime') : (Math.random() < 0.5 ? 'pig' : 'sheep');
+    const hostile = isNight && mode === 'survival' && Math.random() < 0.65;
+    let type;
+    if (hostile) {
+      const r = Math.random();
+      type = r < 0.48 ? 'zombie' : r < 0.78 ? 'creeper' : 'slime';
+    } else {
+      const r = Math.random();
+      type = r < 0.36 ? 'pig' : r < 0.7 ? 'sheep' : 'cow';
+    }
 
     const mesh = this.createMobMesh(type);
     mesh.position.set(x + 0.5, groundY, z + 0.5);
@@ -217,28 +250,27 @@ export class MobManager {
       type,
       hostile,
       mesh,
-      hp: hostile ? 18 : 10,
-      maxHp: hostile ? 18 : 10,
-      vx: 0,
-      vy: 0,
-      vz: 0,
+      hp: hostile ? 18 : 12,
+      maxHp: hostile ? 18 : 12,
+      vx: 0, vy: 0, vz: 0,
       yaw: Math.random() * Math.PI * 2,
       aiTimer: 1 + Math.random() * 3,
       attackCooldown: 0,
+      fuseTimer: 0,
       hurtFlash: 0,
     });
   }
 
   hitMob(origin, dir, damage = 3) {
     let best = null;
-    let bestDist = 4.2;
+    let bestDist = 4.4;
     for (const mob of this.mobs) {
       const center = mob.mesh.position.clone().add(new THREE.Vector3(0, 0.85, 0));
       const toMob = center.clone().sub(origin);
       const proj = toMob.dot(dir);
       if (proj < 0 || proj > bestDist) continue;
       const closest = origin.clone().addScaledVector(dir, proj);
-      if (closest.distanceTo(center) < 0.85) {
+      if (closest.distanceTo(center) < 0.9) {
         bestDist = proj;
         best = mob;
       }
@@ -256,8 +288,10 @@ export class MobManager {
       this.mobs = this.mobs.filter((m) => m !== best);
       const drops = {
         pig: { id: ITEM.PORKCHOP, count: 1 },
+        cow: { id: ITEM.BEEF, count: 1 },
         sheep: { id: BLOCK.WOOL_WHITE, count: 1 },
         zombie: { id: ITEM.COAL, count: 1 },
+        creeper: { id: BLOCK.TNT, count: 1 },
         slime: { id: ITEM.APPLE, count: 1 },
       };
       return { killed: true, pos: best.mesh.position.clone(), drop: drops[best.type] || null };
@@ -265,10 +299,10 @@ export class MobManager {
     return { killed: false, pos: best.mesh.position.clone(), drop: null };
   }
 
-  update(dt, playerPos, isNight, mode, onPlayerHit) {
+  update(dt, playerPos, isNight, mode, onPlayerHit, onCreeperExplode) {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
-      this.spawnTimer = 4.5;
+      this.spawnTimer = 4.2;
       this.spawnNear(playerPos, isNight, mode);
     }
 
@@ -277,32 +311,48 @@ export class MobManager {
       const pos = mob.mesh.position;
       const dist = pos.distanceTo(playerPos);
 
-      // Despawn far mobs or zombies in daytime
-      if (dist > 52 || (mob.type === 'zombie' && !isNight)) {
+      if (dist > 54 || (mob.type === 'zombie' && !isNight)) {
         this.scene.remove(mob.mesh);
         this.mobs.splice(i, 1);
         continue;
       }
 
       if (mob.attackCooldown > 0) mob.attackCooldown -= dt;
-      if (mob.hurtFlash > 0) {
+
+      // Creeper fuse logic
+      if (mob.type === 'creeper' && mode === 'survival') {
+        if (dist < 3.0) {
+          mob.fuseTimer += dt;
+          const pulse = 1 + Math.sin(mob.fuseTimer * 24) * 0.12 + mob.fuseTimer * 0.14;
+          mob.mesh.scale.setScalar(pulse);
+          if (mob.fuseTimer >= 1.45) {
+            this.scene.remove(mob.mesh);
+            this.mobs.splice(i, 1);
+            onCreeperExplode?.(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z));
+            if (dist < 4.5) onPlayerHit(Math.round(8 * (1 - dist / 5)));
+            continue;
+          }
+        } else {
+          mob.fuseTimer = Math.max(0, mob.fuseTimer - dt * 1.5);
+          mob.mesh.scale.setScalar(1);
+        }
+      } else if (mob.hurtFlash > 0) {
         mob.hurtFlash -= dt;
         mob.mesh.scale.setScalar(1 + mob.hurtFlash * 0.25);
       } else {
         mob.mesh.scale.setScalar(1);
       }
 
-      // AI Movement
       mob.aiTimer -= dt;
       if (mob.hostile && mode === 'survival' && dist < 18) {
         const dx = playerPos.x - pos.x;
         const dz = playerPos.z - pos.z;
         mob.yaw = Math.atan2(-dx, -dz);
-        const speed = mob.type === 'slime' ? 2.4 : 2.8;
+        const speed = mob.type === 'slime' ? 2.4 : mob.type === 'creeper' ? 2.6 : 2.9;
         mob.vx = THREE.MathUtils.lerp(mob.vx, (dx / Math.max(dist, 0.1)) * speed, dt * 4);
         mob.vz = THREE.MathUtils.lerp(mob.vz, (dz / Math.max(dist, 0.1)) * speed, dt * 4);
 
-        if (dist < 1.55 && mob.attackCooldown <= 0) {
+        if (mob.type !== 'creeper' && dist < 1.55 && mob.attackCooldown <= 0) {
           mob.attackCooldown = 1.2;
           onPlayerHit(mob.type === 'zombie' ? 3 : 2);
         }
@@ -319,7 +369,6 @@ export class MobManager {
         }
       }
 
-      // Gravity & simple collision
       mob.vy -= 22 * dt;
       const nextX = pos.x + mob.vx * dt;
       const nextZ = pos.z + mob.vz * dt;
@@ -328,7 +377,7 @@ export class MobManager {
       if (!this.world.isSolid(nextX, footY, pos.z) && !this.world.isSolid(nextX, footY + 1, pos.z)) {
         pos.x = nextX;
       } else if (this.world.isSolid(nextX, footY, pos.z) && !this.world.isSolid(nextX, footY + 1, pos.z) && !this.world.isSolid(nextX, footY + 2, pos.z)) {
-        mob.vy = Math.max(mob.vy, 6.2); // Jump over 1-block obstacle
+        mob.vy = Math.max(mob.vy, 6.2);
       } else {
         mob.vx = 0;
       }
@@ -404,5 +453,89 @@ export class ParticleManager {
   dispose() {
     for (const p of this.particles) this.scene.remove(p.mesh);
     this.particles = [];
+  }
+}
+
+// 3D Voxel Clouds + Night Starfield + Weather Rain/Snow
+export class AtmosphereSystem {
+  constructor(scene) {
+    this.scene = scene;
+    this.weather = 'clear'; // 'clear' | 'rain'
+
+    // Volumetric voxel clouds
+    this.cloudGroup = new THREE.Group();
+    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.82, fog: true });
+    this.cloudMat = cloudMat;
+    for (let i = 0; i < 24; i++) {
+      const w = 6 + Math.floor(Math.random() * 12);
+      const d = 5 + Math.floor(Math.random() * 10);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 1.6, d), cloudMat);
+      m.position.set((Math.random() - 0.5) * 180, 62 + Math.random() * 6, (Math.random() - 0.5) * 180);
+      this.cloudGroup.add(m);
+    }
+    this.scene.add(this.cloudGroup);
+
+    // Night starfield
+    const starPositions = [];
+    for (let i = 0; i < 320; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.45;
+      const r = 135;
+      starPositions.push(r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
+    this.starMat = new THREE.PointsMaterial({ color: 0xf8fafc, size: 1.4, transparent: true, opacity: 0, fog: false });
+    this.stars = new THREE.Points(starGeo, this.starMat);
+    this.scene.add(this.stars);
+
+    // Weather rain/snow particles
+    const rainCount = 420;
+    const rainPos = new Float32Array(rainCount * 3);
+    for (let i = 0; i < rainCount; i++) {
+      rainPos[i * 3] = (Math.random() - 0.5) * 32;
+      rainPos[i * 3 + 1] = Math.random() * 26;
+      rainPos[i * 3 + 2] = (Math.random() - 0.5) * 32;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+    this.rainMat = new THREE.PointsMaterial({ color: 0xbae6fd, size: 0.24, transparent: true, opacity: 0.72 });
+    this.rainPoints = new THREE.Points(rainGeo, this.rainMat);
+    this.rainPoints.visible = false;
+    this.scene.add(this.rainPoints);
+  }
+
+  setWeather(w) {
+    this.weather = w === 'rain' ? 'rain' : 'clear';
+    this.rainPoints.visible = this.weather === 'rain';
+  }
+
+  update(dt, camPos, daylight, isSnowBiome) {
+    // Drift clouds gently around camera
+    this.cloudGroup.position.set(camPos.x, 0, camPos.z);
+    for (const c of this.cloudGroup.children) {
+      c.position.x += dt * 1.4;
+      if (c.position.x > 95) c.position.x = -95;
+    }
+    const cloudLum = this.weather === 'rain' ? 0.52 + daylight * 0.25 : 0.35 + daylight * 0.65;
+    this.cloudMat.color.setRGB(cloudLum, cloudLum, cloudLum + 0.04);
+
+    // Stars follow camera & appear at night
+    this.stars.position.copy(camPos);
+    this.starMat.opacity = Math.max(0, (0.45 - daylight) * 2.0);
+
+    // Rain / Snow update
+    if (this.weather === 'rain') {
+      this.rainPoints.position.set(camPos.x, camPos.y - 6, camPos.z);
+      this.rainMat.color.setHex(isSnowBiome ? 0xf8fafc : 0x93c5fd);
+      this.rainMat.size = isSnowBiome ? 0.32 : 0.22;
+      const arr = this.rainPoints.geometry.attributes.position.array;
+      const fallSpeed = isSnowBiome ? 4.5 : 17.5;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i + 1] -= fallSpeed * dt;
+        if (arr[i + 1] < -4) arr[i + 1] = 22;
+      }
+      this.rainPoints.geometry.attributes.position.needsUpdate = true;
+    }
   }
 }

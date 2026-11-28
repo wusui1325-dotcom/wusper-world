@@ -4,7 +4,6 @@ export const CHUNK_SIZE = 16;
 export const CHUNK_HEIGHT = 64;
 export const WATER_LEVEL = 20;
 
-// Fast deterministic PRNG
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function () {
@@ -151,10 +150,9 @@ export function generateChunkData(cx, cz, seed, terrain = 'classic') {
           else if (y > h - 3) set(lx, y, lz, biome === 'desert' ? BLOCK.SAND : BLOCK.DIRT);
           else set(lx, y, lz, BLOCK.STONE);
         }
-        // Trees on islands
         if (biome !== 'desert' && h > 25 && lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13) {
           if (hash2D(wx, wz, seed + 777) > 0.975) {
-            placeTree(data, lx, h + 1, lz);
+            placeTree(data, lx, h + 1, lz, hash2D(wx, wz, seed + 779) > 0.65 ? BLOCK.BIRCH_WOOD : BLOCK.WOOD);
           }
         }
         continue;
@@ -163,31 +161,23 @@ export function generateChunkData(cx, cz, seed, terrain = 'classic') {
       // Classic terrain
       set(lx, 0, lz, BLOCK.BEDROCK);
       for (let y = 1; y <= h; y++) {
-        // Simple underground caves
         if (y > 3 && y < h - 3) {
           const cave = valueNoise3D(wx * 0.08, y * 0.1, wz * 0.08, seed + 404);
-          if (cave > 0.74) {
-            continue;
-          }
+          if (cave > 0.74) continue;
         }
 
         if (y === h) {
-          if (h <= WATER_LEVEL + 1) {
-            set(lx, y, lz, BLOCK.SAND);
-          } else if (biome === 'desert') {
-            set(lx, y, lz, BLOCK.SAND);
-          } else if (biome === 'snow' || h > 39) {
-            set(lx, y, lz, BLOCK.SNOW);
-          } else {
-            set(lx, y, lz, BLOCK.GRASS);
-          }
+          if (h <= WATER_LEVEL + 1) set(lx, y, lz, BLOCK.SAND);
+          else if (biome === 'desert') set(lx, y, lz, BLOCK.SAND);
+          else if (biome === 'snow' || h > 39) set(lx, y, lz, BLOCK.SNOW);
+          else set(lx, y, lz, BLOCK.GRASS);
         } else if (y > h - 4) {
           set(lx, y, lz, biome === 'desert' || h <= WATER_LEVEL + 1 ? BLOCK.SAND : BLOCK.DIRT);
         } else {
-          // Stone + Ores
           let b = BLOCK.STONE;
           const r = hash3D(wx, y, wz, seed + 888);
           if (y < 14 && r > 0.992) b = BLOCK.DIAMOND_ORE;
+          else if (y < 20 && r > 0.989 && h > 34) b = BLOCK.EMERALD_ORE;
           else if (y < 22 && r > 0.985) b = BLOCK.GOLD_ORE;
           else if (y < 32 && r > 0.968) b = BLOCK.IRON_ORE;
           else if (r > 0.955) b = BLOCK.COAL_ORE;
@@ -195,25 +185,30 @@ export function generateChunkData(cx, cz, seed, terrain = 'classic') {
         }
       }
 
-      // Fill water up to WATER_LEVEL
       if (h < WATER_LEVEL) {
         for (let y = h + 1; y <= WATER_LEVEL; y++) {
           set(lx, y, lz, biome === 'snow' && y === WATER_LEVEL ? BLOCK.ICE : BLOCK.WATER);
         }
       }
 
-      // Trees & Cacti (keep inside chunk margins to avoid clipping)
-      if (h > WATER_LEVEL + 1 && lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13) {
+      // Trees, Cacti, Flowers & Tall Grass
+      if (h > WATER_LEVEL + 1 && h < 48) {
         const treeRoll = hash2D(wx, wz, seed + 777);
+        const floraRoll = hash2D(wx, wz, seed + 912);
         if (biome === 'desert') {
-          if (treeRoll > 0.99) {
+          if (lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13 && treeRoll > 0.99) {
             const ch = 2 + Math.floor(hash2D(wx, wz, seed + 778) * 3);
             for (let dy = 1; dy <= ch; dy++) set(lx, h + dy, lz, BLOCK.CACTUS);
           }
         } else {
-          const threshold = biome === 'forest' ? 0.965 : biome === 'snow' ? 0.988 : 0.986;
-          if (treeRoll > threshold) {
-            placeTree(data, lx, h + 1, lz);
+          const threshold = biome === 'forest' ? 0.964 : biome === 'snow' ? 0.988 : 0.986;
+          if (lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13 && treeRoll > threshold) {
+            const trunk = biome === 'forest' && hash2D(wx, wz, seed + 779) > 0.65 ? BLOCK.BIRCH_WOOD : BLOCK.WOOD;
+            placeTree(data, lx, h + 1, lz, trunk);
+          } else if (biome !== 'snow' && h <= 39 && data[idx3(lx, h + 1, lz)] === BLOCK.AIR) {
+            if (floraRoll > 0.978) set(lx, h + 1, lz, BLOCK.FLOWER_RED);
+            else if (floraRoll > 0.956) set(lx, h + 1, lz, BLOCK.FLOWER_YELLOW);
+            else if (floraRoll > 0.87) set(lx, h + 1, lz, BLOCK.TALL_GRASS);
           }
         }
       }
@@ -223,21 +218,22 @@ export function generateChunkData(cx, cz, seed, terrain = 'classic') {
   return data;
 }
 
-function placeTree(data, lx, baseY, lz) {
+function placeTree(data, lx, baseY, lz, woodBlock = BLOCK.WOOD) {
   const height = 4 + ((lx * 7 + lz * 13) % 2);
   const set = (x, y, z, b) => {
     if (x >= 0 && x < CHUNK_SIZE && z >= 0 && z < CHUNK_SIZE && y >= 0 && y < CHUNK_HEIGHT) {
-      if (data[idx3(x, y, z)] === BLOCK.AIR || b === BLOCK.WOOD) {
+      const cur = data[idx3(x, y, z)];
+      if (cur === BLOCK.AIR || cur === BLOCK.TALL_GRASS || b === woodBlock) {
         data[idx3(x, y, z)] = b;
       }
     }
   };
   for (let dy = 0; dy < height; dy++) {
-    set(lx, baseY + dy, lz, BLOCK.WOOD);
+    set(lx, baseY + dy, lz, woodBlock);
   }
   const top = baseY + height;
   for (let dy = -2; dy <= 1; dy++) {
-    const rad = dy <= -1 ? 2 : dy === 0 ? 1 : 1;
+    const rad = dy <= -1 ? 2 : 1;
     for (let dx = -rad; dx <= rad; dx++) {
       for (let dz = -rad; dz <= rad; dz++) {
         if (dy === 1 && Math.abs(dx) + Math.abs(dz) > 1) continue;
