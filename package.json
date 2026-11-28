@@ -1,0 +1,16 @@
+{
+  "name": "wusper-world",
+  "version": "1.0.0",
+  "description": "Wusper World - Open-source browser voxel sandbox game powered by Three.js & Cloudflare Workers",
+  "private": false,
+  "license": "MIT",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate": "wrangler d1 execute wusper-world-db --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^3.109.0"
+  },
+  "type": "module"
+}

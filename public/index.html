@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wusper World — 開放世界體素沙盒</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- ==================== MAIN MENU ==================== -->
+  <div id="main-menu" class="overlay-screen">
+    <div class="menu-shell">
+      <header class="menu-header">
+        <div class="brand">
+          <div class="brand-cube"></div>
+          <div>
+            <h1 class="brand-title">WUSPER WORLD</h1>
+            <p class="brand-sub">開放世界體素沙盒 · 雲端存檔與好友連線</p>
+          </div>
+        </div>
+        <div id="header-account" class="header-account"></div>
+      </header>
+
+      <div class="menu-body">
+        <nav class="menu-nav">
+          <button class="nav-btn active" data-tab="saves">
+            <span class="nav-icon">🌍</span>
+            <span>選擇存檔</span>
+          </button>
+          <button class="nav-btn" data-tab="create">
+            <span class="nav-icon">✨</span>
+            <span>創建存檔</span>
+          </button>
+          <button class="nav-btn" data-tab="join">
+            <span class="nav-icon">🚀</span>
+            <span>加入世界</span>
+          </button>
+          <button class="nav-btn" data-tab="friends">
+            <span class="nav-icon">👥</span>
+            <span>好友管理</span>
+            <span id="friend-req-badge" class="badge hidden">0</span>
+          </button>
+          <button class="nav-btn" data-tab="account">
+            <span class="nav-icon">👤</span>
+            <span>賬號管理</span>
+          </button>
+        </nav>
+
+        <main class="menu-content">
+          <!-- TAB: SAVES -->
+          <section id="tab-saves" class="tab-panel active">
+            <div class="panel-head">
+              <div>
+                <h2>我的世界存檔</h2>
+                <p id="saves-subtitle" class="muted">載入中...</p>
+              </div>
+              <button class="btn btn-primary" id="btn-goto-create">+ 創建新世界</button>
+            </div>
+            <div id="saves-list" class="card-grid"></div>
+          </section>
+
+          <!-- TAB: CREATE -->
+          <section id="tab-create" class="tab-panel">
+            <div class="panel-head">
+              <div>
+                <h2>創建新世界</h2>
+                <p class="muted">選擇遊戲模式、地形風格與好友連線權限</p>
+              </div>
+            </div>
+            <form id="create-world-form" class="form-stack">
+              <div class="form-row">
+                <label>世界名稱</label>
+                <input type="text" id="cw-name" maxlength="32" placeholder="例如：冒險大陸、天空之城" value="我的新世界" required />
+              </div>
+
+              <div class="form-row">
+                <label>遊戲模式</label>
+                <div class="mode-cards">
+                  <label class="mode-card selected" data-mode="survival">
+                    <input type="radio" name="cw-mode" value="survival" checked />
+                    <div class="mode-title">⚔️ 生存模式</div>
+                    <div class="mode-desc">採集資源、合成工具、管理血量與飽食度，抵禦夜晚怪物。</div>
+                  </label>
+                  <label class="mode-card" data-mode="creative">
+                    <input type="radio" name="cw-mode" value="creative" />
+                    <div class="mode-title">🪽 創造模式</div>
+                    <div class="mode-desc">無限方塊圖鑑、一擊破壞、連按空白鍵自由飛行建築。</div>
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label>地形預設</label>
+                  <select id="cw-terrain">
+                    <option value="classic">經典大陸（平原、森林、沙漠、雪山與洞穴）</option>
+                    <option value="islands">浮空群島（高空奇景）</option>
+                    <option value="flat">超平坦世界（建築專用）</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <label>世界種子碼（留空則隨機）</label>
+                  <input type="number" id="cw-seed" placeholder="隨機生成" />
+                </div>
+              </div>
+
+              <div class="toggle-box">
+                <div>
+                  <div class="toggle-title">允許好友加入此世界</div>
+                  <div class="muted small">開啟後，好友可在好友列表或「加入世界」直接進入（進入遊戲後隨時可在 ESC 選單開關）</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="cw-allow-friends" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-lg">創建並進入世界</button>
+              </div>
+            </form>
+          </section>
+
+          <!-- TAB: JOIN -->
+          <section id="tab-join" class="tab-panel">
+            <div class="panel-head">
+              <div>
+                <h2>加入多人世界</h2>
+                <p class="muted">輸入世界代碼，或直接加入好友開放中的世界</p>
+              </div>
+              <button class="btn btn-ghost" id="btn-refresh-join">↻ 重新整理</button>
+            </div>
+
+            <form id="join-code-form" class="inline-form">
+              <input type="text" id="join-code-input" maxlength="8" placeholder="輸入 6 碼世界代碼（如 A7K9P2）" required />
+              <button type="submit" class="btn btn-primary">透過代碼加入</button>
+            </form>
+
+            <h3 class="section-label">好友開放中的世界</h3>
+            <div id="join-friends-worlds" class="card-grid"></div>
+          </section>
+
+          <!-- TAB: FRIENDS -->
+          <section id="tab-friends" class="tab-panel">
+            <div class="panel-head">
+              <div>
+                <h2>好友管理</h2>
+                <p class="muted">新增好友、管理邀請，並直接加入好友正在遊玩的世界</p>
+              </div>
+              <button class="btn btn-ghost" id="btn-refresh-friends">↻ 重新整理</button>
+            </div>
+
+            <div id="friends-guest-notice" class="empty-box hidden">
+              <p>請先登入或創建帳號，才能使用好友系統與多人連線功能。</p>
+              <button class="btn btn-primary" id="btn-friends-goto-account">前往登入 / 註冊</button>
+            </div>
+
+            <div id="friends-content">
+              <form id="add-friend-form" class="inline-form">
+                <input type="text" id="add-friend-input" placeholder="輸入對方帳號名稱（username）新增好友" required />
+                <button type="submit" class="btn btn-primary">發送好友邀請</button>
+              </form>
+
+              <div id="friend-requests-section" class="hidden">
+                <h3 class="section-label">待確認的好友邀請</h3>
+                <div id="friend-requests-list" class="list-stack"></div>
+              </div>
+
+              <h3 class="section-label">我的好友列表</h3>
+              <div id="friends-list" class="list-stack"></div>
+
+              <div id="friend-outgoing-section" class="hidden">
+                <h3 class="section-label">已寄出的邀請</h3>
+                <div id="friend-outgoing-list" class="list-stack"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB: ACCOUNT -->
+          <section id="tab-account" class="tab-panel">
+            <div class="panel-head">
+              <div>
+                <h2>賬號管理</h2>
+                <p class="muted">登入帳號即可啟用雲端世界存檔、跨裝置同步與好友連線</p>
+              </div>
+            </div>
+
+            <!-- Logged out forms -->
+            <div id="account-auth-box">
+              <div class="subtabs">
+                <button class="subtab active" data-auth="login">登入帳號</button>
+                <button class="subtab" data-auth="register">創建新帳號</button>
+              </div>
+
+              <form id="login-form" class="form-stack">
+                <div class="form-row">
+                  <label>帳號名稱</label>
+                  <input type="text" id="login-username" autocomplete="username" placeholder="英數字、底線或連字號" required />
+                </div>
+                <div class="form-row">
+                  <label>密碼</label>
+                  <input type="password" id="login-password" autocomplete="current-password" placeholder="請輸入密碼" required />
+                </div>
+                <button type="submit" class="btn btn-primary btn-lg">登入</button>
+              </form>
+
+              <form id="register-form" class="form-stack hidden">
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label>帳號名稱（唯一 ID）</label>
+                    <input type="text" id="reg-username" pattern="[a-zA-Z0-9_-]{3,20}" placeholder="3-20 位英數字" required />
+                  </div>
+                  <div class="form-row">
+                    <label>遊戲顯示名稱</label>
+                    <input type="text" id="reg-display" maxlength="24" placeholder="例如：方塊建築師" />
+                  </div>
+                </div>
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label>密碼（至少 4 碼）</label>
+                    <input type="password" id="reg-password" minlength="4" autocomplete="new-password" required />
+                  </div>
+                  <div class="form-row">
+                    <label>角色衣服代表色</label>
+                    <input type="color" id="reg-color" value="#4ade80" class="color-input" />
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-primary btn-lg">創建帳號並登入</button>
+              </form>
+            </div>
+
+            <!-- Logged in profile -->
+            <div id="account-profile-box" class="hidden">
+              <div class="profile-card">
+                <div id="profile-avatar" class="avatar-lg"></div>
+                <div>
+                  <h3 id="profile-display"></h3>
+                  <p id="profile-username" class="muted"></p>
+                </div>
+              </div>
+              <form id="profile-form" class="form-stack">
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label>顯示名稱</label>
+                    <input type="text" id="prof-display" maxlength="24" required />
+                  </div>
+                  <div class="form-row">
+                    <label>角色代表色</label>
+                    <input type="color" id="prof-color" class="color-input" />
+                  </div>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary">儲存個人資料</button>
+                  <button type="button" id="btn-logout" class="btn btn-danger">登出帳號</button>
+                </div>
+              </form>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== IN-GAME HUD ==================== -->
+  <div id="game-hud" class="hidden">
+    <div id="damage-flash"></div>
+    <div id="crosshair">+</div>
+    <div id="mining-bar-wrap" class="hidden">
+      <div id="mining-bar-fill"></div>
+    </div>
+
+    <!-- Top Left Info -->
+    <div class="hud-top-left">
+      <div class="world-pill">
+        <span id="hud-world-name" class="bold"></span>
+        <span id="hud-world-mode" class="pill-tag"></span>
+        <span id="hud-world-code" class="pill-code" title="點擊複製代碼"></span>
+        <span id="hud-friends-status" class="pill-status"></span>
+      </div>
+      <div id="debug-panel" class="debug-panel hidden"></div>
+    </div>
+
+    <!-- Chat -->
+    <div class="hud-chat">
+      <div id="chat-messages" class="chat-messages"></div>
+      <form id="chat-form" class="chat-form hidden">
+        <input type="text" id="chat-input" maxlength="200" placeholder="輸入聊天訊息，按 Enter 發送，Esc 取消..." />
+      </form>
+    </div>
+
+    <!-- Bottom Center: Vitals + Hotbar -->
+    <div class="hud-bottom-center">
+      <div id="held-item-name" class="held-item-name"></div>
+      <div id="survival-bars" class="survival-bars">
+        <div id="health-bar" class="stat-bar"></div>
+        <div id="hunger-bar" class="stat-bar"></div>
+      </div>
+      <div id="creative-badge" class="creative-badge hidden">🪽 創造模式（連按空白鍵飛行）</div>
+      <div id="hotbar" class="hotbar"></div>
+    </div>
+
+    <!-- Bottom Right Controls Hint -->
+    <div class="hud-controls-hint">
+      <div><b>WASD</b> 移動 · <b>空白鍵</b> 跳躍 · <b>左鍵</b> 挖掘/攻擊</div>
+      <div><b>右鍵</b> 放置/食用/引爆TNT · <b>E</b> 背包/合成 · <b>T</b> 聊天 · <b>ESC</b> 選單</div>
+    </div>
+  </div>
+
+  <!-- ==================== INVENTORY / CRAFTING MODAL ==================== -->
+  <div id="inventory-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2 id="inv-title">背包與合成</h2>
+        <button class="btn btn-ghost" id="btn-close-inv">✕ 關閉 (E)</button>
+      </div>
+      <div id="inv-survival-view" class="inv-grid-layout">
+        <div>
+          <h3 class="section-label">背包（點擊兩個格子互換位置）</h3>
+          <div id="inv-backpack" class="slot-grid"></div>
+          <h3 class="section-label" style="margin-top:12px;">快捷欄 (1-9)</h3>
+          <div id="inv-hotbar-mirror" class="slot-grid"></div>
+        </div>
+        <div>
+          <h3 class="section-label">快速合成工作台</h3>
+          <div id="crafting-list" class="crafting-list"></div>
+        </div>
+      </div>
+      <div id="inv-creative-view" class="hidden">
+        <p class="muted small" style="margin-bottom:10px;">點擊任何方塊或工具，立即放入目前選中的快捷欄格子</p>
+        <div id="creative-catalog" class="slot-grid catalog-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== PAUSE MENU (ESC) ==================== -->
+  <div id="pause-menu" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="pause-world-title">遊戲暫停</h2>
+          <p id="pause-world-meta" class="muted small"></p>
+        </div>
+        <button class="btn btn-primary" id="btn-resume">▶ 繼續遊戲</button>
+      </div>
+
+      <!-- Live Friends Join Toggle -->
+      <div id="pause-owner-controls">
+        <div class="toggle-box highlight-box">
+          <div>
+            <div class="toggle-title">允許好友加入此世界</div>
+            <div id="pause-join-desc" class="muted small">開啟時好友可直接從好友管理進入你的世界</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="pause-allow-friends" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="pause-row">
+          <div>
+            <div class="small muted">房間代碼</div>
+            <div id="pause-code-display" class="code-big">------</div>
+          </div>
+          <button class="btn btn-ghost" id="btn-copy-code">📋 複製代碼</button>
+        </div>
+
+        <div class="pause-row">
+          <span class="small">切換遊戲模式</span>
+          <div class="btn-group">
+            <button class="btn btn-ghost btn-sm" id="btn-mode-survival">⚔️ 生存</button>
+            <button class="btn btn-ghost btn-sm" id="btn-mode-creative">🪽 創造</button>
+          </div>
+        </div>
+
+        <div class="pause-row">
+          <span class="small">調整世界時間</span>
+          <div class="btn-group">
+            <button class="btn btn-ghost btn-sm" data-time="0.26">🌅 早晨</button>
+            <button class="btn btn-ghost btn-sm" data-time="0.50">☀️ 正午</button>
+            <button class="btn btn-ghost btn-sm" data-time="0.74">🌇 黃昏</button>
+            <button class="btn btn-ghost btn-sm" data-time="0.02">🌙 夜晚</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="pause-section">
+        <div class="small muted" style="margin-bottom:6px;">世界內玩家</div>
+        <div id="pause-players-list" class="player-chips"></div>
+      </div>
+
+      <div class="pause-section settings-sliders">
+        <label>
+          <span>視野距離：<b id="val-rd">5</b> 區塊</span>
+          <input type="range" id="opt-rd" min="3" max="8" value="5" />
+        </label>
+        <label>
+          <span>滑鼠靈敏度：<b id="val-sens">5</b></span>
+          <input type="range" id="opt-sens" min="1" max="10" value="5" />
+        </label>
+        <label>
+          <span>音效音量：<b id="val-vol">40%</b></span>
+          <input type="range" id="opt-vol" min="0" max="100" value="40" />
+        </label>
+      </div>
+
+      <div class="pause-footer">
+        <button class="btn btn-ghost" id="btn-save-now">💾 立即存檔</button>
+        <button class="btn btn-danger" id="btn-exit-menu">🚪 儲存並返回主頁</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== DEATH OVERLAY ==================== -->
+  <div id="death-overlay" class="modal-backdrop hidden">
+    <div class="modal-card death-card">
+      <h2>你陣亡了！</h2>
+      <p class="muted">點擊下方按鈕在出生點重生，背包物品將保留。</p>
+      <div class="form-actions" style="justify-content:center;margin-top:16px;">
+        <button class="btn btn-primary btn-lg" id="btn-respawn">重新復活</button>
+        <button class="btn btn-ghost" id="btn-death-exit">返回主頁</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container"></div>
+
+  <script type="module" src="/js/ui.js"></script>
+</body>
+</html>

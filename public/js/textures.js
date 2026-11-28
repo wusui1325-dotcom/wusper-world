@@ -1,0 +1,569 @@
+import * as THREE from 'three';
+
+export const BLOCK = {
+  AIR: 0,
+  GRASS: 1,
+  DIRT: 2,
+  STONE: 3,
+  COBBLESTONE: 4,
+  WOOD: 5,
+  PLANKS: 6,
+  LEAVES: 7,
+  SAND: 8,
+  WATER: 9,
+  BEDROCK: 10,
+  COAL_ORE: 11,
+  IRON_ORE: 12,
+  GOLD_ORE: 13,
+  DIAMOND_ORE: 14,
+  GLASS: 15,
+  BRICK: 16,
+  SNOW: 17,
+  ICE: 18,
+  CRAFTING_TABLE: 19,
+  FURNACE: 20,
+  TORCH: 21,
+  TNT: 22,
+  BOOKSHELF: 23,
+  CACTUS: 24,
+  WOOL_WHITE: 25,
+  WOOL_RED: 26,
+  WOOL_BLUE: 27,
+  WOOL_YELLOW: 28,
+  GLOWSTONE: 29,
+};
+
+export const ITEM = {
+  STICK: 101,
+  COAL: 102,
+  IRON_INGOT: 103,
+  GOLD_INGOT: 104,
+  DIAMOND: 105,
+  APPLE: 106,
+  PORKCHOP: 107,
+  WOOD_PICKAXE: 110,
+  STONE_PICKAXE: 111,
+  IRON_PICKAXE: 112,
+  DIAMOND_PICKAXE: 113,
+  WOOD_AXE: 114,
+  STONE_AXE: 115,
+  IRON_AXE: 116,
+  WOOD_SHOVEL: 117,
+  STONE_SHOVEL: 118,
+  WOOD_SWORD: 119,
+  STONE_SWORD: 120,
+  IRON_SWORD: 121,
+  DIAMOND_SWORD: 122,
+};
+
+// Block metadata: name, hardness (seconds by hand), tool ('pickaxe'|'axe'|'shovel'|null), dropId, transparent, solid, light
+export const BLOCK_DEFS = {
+  [BLOCK.AIR]: { name: '空氣', hardness: 0, solid: false, transparent: true },
+  [BLOCK.GRASS]: { name: '草地', hardness: 0.65, tool: 'shovel', drop: BLOCK.DIRT, solid: true, transparent: false, faces: { top: 'grass_top', side: 'grass_side', bottom: 'dirt' } },
+  [BLOCK.DIRT]: { name: '泥土', hardness: 0.55, tool: 'shovel', drop: BLOCK.DIRT, solid: true, transparent: false, faces: { all: 'dirt' } },
+  [BLOCK.STONE]: { name: '石頭', hardness: 2.2, tool: 'pickaxe', drop: BLOCK.COBBLESTONE, solid: true, transparent: false, faces: { all: 'stone' } },
+  [BLOCK.COBBLESTONE]: { name: '鵝卵石', hardness: 2.4, tool: 'pickaxe', drop: BLOCK.COBBLESTONE, solid: true, transparent: false, faces: { all: 'cobblestone' } },
+  [BLOCK.WOOD]: { name: '橡木原木', hardness: 1.6, tool: 'axe', drop: BLOCK.WOOD, solid: true, transparent: false, faces: { top: 'wood_top', side: 'wood_side', bottom: 'wood_top' } },
+  [BLOCK.PLANKS]: { name: '橡木木材', hardness: 1.3, tool: 'axe', drop: BLOCK.PLANKS, solid: true, transparent: false, faces: { all: 'planks' } },
+  [BLOCK.LEAVES]: { name: '樹葉', hardness: 0.3, tool: null, drop: BLOCK.LEAVES, solid: true, transparent: true, faces: { all: 'leaves' } },
+  [BLOCK.SAND]: { name: '沙子', hardness: 0.55, tool: 'shovel', drop: BLOCK.SAND, solid: true, transparent: false, faces: { all: 'sand' } },
+  [BLOCK.WATER]: { name: '水', hardness: Infinity, tool: null, drop: 0, solid: false, transparent: true, liquid: true, faces: { all: 'water' } },
+  [BLOCK.BEDROCK]: { name: '基岩', hardness: Infinity, tool: null, drop: 0, solid: true, transparent: false, faces: { all: 'bedrock' } },
+  [BLOCK.COAL_ORE]: { name: '煤礦石', hardness: 2.6, tool: 'pickaxe', drop: ITEM.COAL, solid: true, transparent: false, faces: { all: 'coal_ore' } },
+  [BLOCK.IRON_ORE]: { name: '鐵礦石', hardness: 3.2, tool: 'pickaxe', drop: ITEM.IRON_INGOT, solid: true, transparent: false, faces: { all: 'iron_ore' } },
+  [BLOCK.GOLD_ORE]: { name: '金礦石', hardness: 3.5, tool: 'pickaxe', drop: ITEM.GOLD_INGOT, solid: true, transparent: false, faces: { all: 'gold_ore' } },
+  [BLOCK.DIAMOND_ORE]: { name: '鑽石礦石', hardness: 4.5, tool: 'pickaxe', drop: ITEM.DIAMOND, solid: true, transparent: false, faces: { all: 'diamond_ore' } },
+  [BLOCK.GLASS]: { name: '玻璃', hardness: 0.4, tool: null, drop: BLOCK.GLASS, solid: true, transparent: true, faces: { all: 'glass' } },
+  [BLOCK.BRICK]: { name: '紅磚塊', hardness: 2.2, tool: 'pickaxe', drop: BLOCK.BRICK, solid: true, transparent: false, faces: { all: 'brick' } },
+  [BLOCK.SNOW]: { name: '雪塊', hardness: 0.45, tool: 'shovel', drop: BLOCK.SNOW, solid: true, transparent: false, faces: { top: 'snow', side: 'snow_side', bottom: 'dirt' } },
+  [BLOCK.ICE]: { name: '冰塊', hardness: 0.6, tool: 'pickaxe', drop: BLOCK.ICE, solid: true, transparent: true, faces: { all: 'ice' } },
+  [BLOCK.CRAFTING_TABLE]: { name: '工作台', hardness: 1.5, tool: 'axe', drop: BLOCK.CRAFTING_TABLE, solid: true, transparent: false, faces: { top: 'craft_top', side: 'craft_side', bottom: 'planks' } },
+  [BLOCK.FURNACE]: { name: '熔爐', hardness: 2.5, tool: 'pickaxe', drop: BLOCK.FURNACE, solid: true, transparent: false, faces: { top: 'furnace_top', side: 'furnace_side', bottom: 'furnace_top' } },
+  [BLOCK.TORCH]: { name: '火把', hardness: 0.1, tool: null, drop: BLOCK.TORCH, solid: false, transparent: true, light: true, faces: { all: 'torch' } },
+  [BLOCK.TNT]: { name: 'TNT 炸藥', hardness: 0.25, tool: null, drop: BLOCK.TNT, solid: true, transparent: false, faces: { top: 'tnt_top', side: 'tnt_side', bottom: 'tnt_top' } },
+  [BLOCK.BOOKSHELF]: { name: '書櫃', hardness: 1.4, tool: 'axe', drop: BLOCK.BOOKSHELF, solid: true, transparent: false, faces: { top: 'planks', side: 'bookshelf', bottom: 'planks' } },
+  [BLOCK.CACTUS]: { name: '仙人掌', hardness: 0.5, tool: null, drop: BLOCK.CACTUS, solid: true, transparent: false, faces: { top: 'cactus_top', side: 'cactus_side', bottom: 'cactus_top' } },
+  [BLOCK.WOOL_WHITE]: { name: '白色羊毛', hardness: 0.6, tool: null, drop: BLOCK.WOOL_WHITE, solid: true, transparent: false, faces: { all: 'wool_white' } },
+  [BLOCK.WOOL_RED]: { name: '紅色羊毛', hardness: 0.6, tool: null, drop: BLOCK.WOOL_RED, solid: true, transparent: false, faces: { all: 'wool_red' } },
+  [BLOCK.WOOL_BLUE]: { name: '藍色羊毛', hardness: 0.6, tool: null, drop: BLOCK.WOOL_BLUE, solid: true, transparent: false, faces: { all: 'wool_blue' } },
+  [BLOCK.WOOL_YELLOW]: { name: '黃色羊毛', hardness: 0.6, tool: null, drop: BLOCK.WOOL_YELLOW, solid: true, transparent: false, faces: { all: 'wool_yellow' } },
+  [BLOCK.GLOWSTONE]: { name: '螢石', hardness: 0.5, tool: null, drop: BLOCK.GLOWSTONE, solid: true, transparent: false, light: true, faces: { all: 'glowstone' } },
+};
+
+export const ITEM_DEFS = {
+  [ITEM.STICK]: { name: '木棒', category: 'material', color: '#8b5a2b', iconType: 'stick' },
+  [ITEM.COAL]: { name: '煤炭', category: 'material', color: '#262626', iconType: 'gem' },
+  [ITEM.IRON_INGOT]: { name: '鐵錠', category: 'material', color: '#d4d4d8', iconType: 'ingot' },
+  [ITEM.GOLD_INGOT]: { name: '金錠', category: 'material', color: '#facc15', iconType: 'ingot' },
+  [ITEM.DIAMOND]: { name: '鑽石', category: 'material', color: '#38bdf8', iconType: 'gem' },
+  [ITEM.APPLE]: { name: '蘋果', category: 'food', food: 5, heal: 2, color: '#ef4444', iconType: 'apple' },
+  [ITEM.PORKCHOP]: { name: '烤豬排', category: 'food', food: 8, heal: 4, color: '#c26b48', iconType: 'meat' },
+  [ITEM.WOOD_PICKAXE]: { name: '木鎬', category: 'tool', toolType: 'pickaxe', speed: 2.5, damage: 2, color: '#a16207', iconType: 'pickaxe' },
+  [ITEM.STONE_PICKAXE]: { name: '石鎬', category: 'tool', toolType: 'pickaxe', speed: 4.2, damage: 3, color: '#9ca3af', iconType: 'pickaxe' },
+  [ITEM.IRON_PICKAXE]: { name: '鐵鎬', category: 'tool', toolType: 'pickaxe', speed: 6.5, damage: 4, color: '#e5e7eb', iconType: 'pickaxe' },
+  [ITEM.DIAMOND_PICKAXE]: { name: '鑽石鎬', category: 'tool', toolType: 'pickaxe', speed: 10, damage: 5, color: '#38bdf8', iconType: 'pickaxe' },
+  [ITEM.WOOD_AXE]: { name: '木斧', category: 'tool', toolType: 'axe', speed: 2.5, damage: 3, color: '#a16207', iconType: 'axe' },
+  [ITEM.STONE_AXE]: { name: '石斧', category: 'tool', toolType: 'axe', speed: 4.2, damage: 4, color: '#9ca3af', iconType: 'axe' },
+  [ITEM.IRON_AXE]: { name: '鐵斧', category: 'tool', toolType: 'axe', speed: 6.5, damage: 5, color: '#e5e7eb', iconType: 'axe' },
+  [ITEM.WOOD_SHOVEL]: { name: '木鏟', category: 'tool', toolType: 'shovel', speed: 2.8, damage: 2, color: '#a16207', iconType: 'shovel' },
+  [ITEM.STONE_SHOVEL]: { name: '石鏟', category: 'tool', toolType: 'shovel', speed: 4.5, damage: 2, color: '#9ca3af', iconType: 'shovel' },
+  [ITEM.WOOD_SWORD]: { name: '木劍', category: 'tool', toolType: 'sword', speed: 1.5, damage: 5, color: '#a16207', iconType: 'sword' },
+  [ITEM.STONE_SWORD]: { name: '石劍', category: 'tool', toolType: 'sword', speed: 1.5, damage: 7, color: '#9ca3af', iconType: 'sword' },
+  [ITEM.IRON_SWORD]: { name: '鐵劍', category: 'tool', toolType: 'sword', speed: 1.5, damage: 9, color: '#e5e7eb', iconType: 'sword' },
+  [ITEM.DIAMOND_SWORD]: { name: '鑽石劍', category: 'tool', toolType: 'sword', speed: 1.5, damage: 12, color: '#38bdf8', iconType: 'sword' },
+};
+
+export function getDef(id) {
+  return BLOCK_DEFS[id] || ITEM_DEFS[id] || null;
+}
+
+export function isPlaceableBlock(id) {
+  return id > 0 && id < 100 && !!BLOCK_DEFS[id] && !BLOCK_DEFS[id].liquid;
+}
+
+export const RECIPES = [
+  { id: 'planks', out: { id: BLOCK.PLANKS, count: 4 }, in: [{ id: BLOCK.WOOD, count: 1 }] },
+  { id: 'sticks', out: { id: ITEM.STICK, count: 4 }, in: [{ id: BLOCK.PLANKS, count: 2 }] },
+  { id: 'craft_table', out: { id: BLOCK.CRAFTING_TABLE, count: 1 }, in: [{ id: BLOCK.PLANKS, count: 4 }] },
+  { id: 'torch', out: { id: BLOCK.TORCH, count: 4 }, in: [{ id: ITEM.COAL, count: 1 }, { id: ITEM.STICK, count: 1 }] },
+  { id: 'furnace', out: { id: BLOCK.FURNACE, count: 1 }, in: [{ id: BLOCK.COBBLESTONE, count: 8 }] },
+  { id: 'wood_pick', out: { id: ITEM.WOOD_PICKAXE, count: 1 }, in: [{ id: BLOCK.PLANKS, count: 3 }, { id: ITEM.STICK, count: 2 }] },
+  { id: 'stone_pick', out: { id: ITEM.STONE_PICKAXE, count: 1 }, in: [{ id: BLOCK.COBBLESTONE, count: 3 }, { id: ITEM.STICK, count: 2 }] },
+  { id: 'iron_pick', out: { id: ITEM.IRON_PICKAXE, count: 1 }, in: [{ id: ITEM.IRON_INGOT, count: 3 }, { id: ITEM.STICK, count: 2 }] },
+  { id: 'diamond_pick', out: { id: ITEM.DIAMOND_PICKAXE, count: 1 }, in: [{ id: ITEM.DIAMOND, count: 3 }, { id: ITEM.STICK, count: 2 }] },
+  { id: 'wood_axe', out: { id: ITEM.WOOD_AXE, count: 1 }, in: [{ id: BLOCK.PLANKS, count: 3 }, { id: ITEM.STICK, count: 2 }] },
+  { id: 'stone_axe', out: { id: ITEM.STONE_AXE, count: 1 }, in: [{ id: BLOCK.COBBLESTONE, count: 3 }, { id: ITEM.STICK, count: 2 }] },
+  { id: 'iron_axe', out: { id: ITEM.IRON_AXE, count: 1 }, in: [{ id: ITEM.IRON_INGOT, count: 3 }, { id: ITEM.STICK, count: 2 }] },
+  { id: 'wood_shovel', out: { id: ITEM.WOOD_SHOVEL, count: 1 }, in: [{ id: BLOCK.PLANKS, count: 1 }, { id: ITEM.STICK, count: 2 }] },
+  { id: 'stone_shovel', out: { id: ITEM.STONE_SHOVEL, count: 1 }, in: [{ id: BLOCK.COBBLESTONE, count: 1 }, { id: ITEM.STICK, count: 2 }] },
+  { id: 'wood_sword', out: { id: ITEM.WOOD_SWORD, count: 1 }, in: [{ id: BLOCK.PLANKS, count: 2 }, { id: ITEM.STICK, count: 1 }] },
+  { id: 'stone_sword', out: { id: ITEM.STONE_SWORD, count: 1 }, in: [{ id: BLOCK.COBBLESTONE, count: 2 }, { id: ITEM.STICK, count: 1 }] },
+  { id: 'iron_sword', out: { id: ITEM.IRON_SWORD, count: 1 }, in: [{ id: ITEM.IRON_INGOT, count: 2 }, { id: ITEM.STICK, count: 1 }] },
+  { id: 'diamond_sword', out: { id: ITEM.DIAMOND_SWORD, count: 1 }, in: [{ id: ITEM.DIAMOND, count: 2 }, { id: ITEM.STICK, count: 1 }] },
+  { id: 'glass', out: { id: BLOCK.GLASS, count: 2 }, in: [{ id: BLOCK.SAND, count: 2 }, { id: ITEM.COAL, count: 1 }] },
+  { id: 'brick', out: { id: BLOCK.BRICK, count: 4 }, in: [{ id: BLOCK.DIRT, count: 2 }, { id: BLOCK.COBBLESTONE, count: 2 }] },
+  { id: 'bookshelf', out: { id: BLOCK.BOOKSHELF, count: 1 }, in: [{ id: BLOCK.PLANKS, count: 6 }] },
+  { id: 'tnt', out: { id: BLOCK.TNT, count: 1 }, in: [{ id: BLOCK.SAND, count: 4 }, { id: ITEM.COAL, count: 2 }] },
+  { id: 'glowstone', out: { id: BLOCK.GLOWSTONE, count: 2 }, in: [{ id: ITEM.GOLD_INGOT, count: 1 }, { id: BLOCK.GLASS, count: 2 }] },
+];
+
+// All creative items order
+export const CREATIVE_CATALOG = [
+  BLOCK.GRASS, BLOCK.DIRT, BLOCK.STONE, BLOCK.COBBLESTONE, BLOCK.WOOD, BLOCK.PLANKS, BLOCK.LEAVES,
+  BLOCK.SAND, BLOCK.GLASS, BLOCK.BRICK, BLOCK.SNOW, BLOCK.ICE, BLOCK.CRAFTING_TABLE, BLOCK.FURNACE,
+  BLOCK.TORCH, BLOCK.GLOWSTONE, BLOCK.TNT, BLOCK.BOOKSHELF, BLOCK.CACTUS,
+  BLOCK.WOOL_WHITE, BLOCK.WOOL_RED, BLOCK.WOOL_BLUE, BLOCK.WOOL_YELLOW,
+  BLOCK.COAL_ORE, BLOCK.IRON_ORE, BLOCK.GOLD_ORE, BLOCK.DIAMOND_ORE, BLOCK.BEDROCK,
+  ITEM.DIAMOND_PICKAXE, ITEM.DIAMOND_SWORD, ITEM.IRON_AXE, ITEM.STONE_SHOVEL, ITEM.APPLE, ITEM.PORKCHOP,
+];
+
+// Deterministic tiny hash for pixel noise
+function ph(x, y, seed) {
+  let n = Math.imul(x * 374761393 + y * 668265263 + seed * 1442695041, 1274126177);
+  n = (n ^ (n >>> 16)) >>> 0;
+  return (n & 0xff) / 255;
+}
+
+function shade(hex, delta) {
+  const num = parseInt(hex.slice(1), 16);
+  const r = Math.max(0, Math.min(255, ((num >> 16) & 255) + delta));
+  const g = Math.max(0, Math.min(255, ((num >> 8) & 255) + delta));
+  const b = Math.max(0, Math.min(255, (num & 255) + delta));
+  return `rgb(${r},${g},${b})`;
+}
+
+const TILE_NAMES = [
+  'grass_top', 'grass_side', 'dirt', 'stone', 'cobblestone',
+  'wood_top', 'wood_side', 'planks', 'leaves', 'sand',
+  'water', 'bedrock', 'coal_ore', 'iron_ore', 'gold_ore',
+  'diamond_ore', 'glass', 'brick', 'snow', 'snow_side',
+  'ice', 'craft_top', 'craft_side', 'furnace_top', 'furnace_side',
+  'torch', 'tnt_top', 'tnt_side', 'bookshelf', 'cactus_top',
+  'cactus_side', 'wool_white', 'wool_red', 'wool_blue', 'wool_yellow',
+  'glowstone',
+];
+
+const ATLAS_COLS = 8;
+const ATLAS_ROWS = 8;
+const TILE_SIZE = 16;
+
+function drawTile(ctx, ox, oy, name) {
+  const px = (x, y, color) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(ox + x, oy + y, 1, 1);
+  };
+
+  const fillNoise = (base, amp, seed) => {
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const d = Math.round((ph(x, y, seed) - 0.5) * amp);
+        px(x, y, shade(base, d));
+      }
+    }
+  };
+
+  switch (name) {
+    case 'grass_top':
+      fillNoise('#5da641', 30, 1);
+      break;
+    case 'dirt':
+      fillNoise('#866043', 28, 2);
+      for (let i = 0; i < 18; i++) px((i * 7) % 16, (i * 11) % 16, '#6b4b33');
+      break;
+    case 'grass_side':
+      fillNoise('#866043', 26, 3);
+      for (let x = 0; x < 16; x++) {
+        const drop = 3 + Math.floor(ph(x, 0, 99) * 3);
+        for (let y = 0; y < drop; y++) {
+          px(x, y, shade('#5da641', Math.round((ph(x, y, 4) - 0.5) * 26)));
+        }
+      }
+      break;
+    case 'stone':
+      fillNoise('#828488', 24, 5);
+      for (let y = 0; y < 16; y += 4)
+        for (let x = 0; x < 16; x++) if (ph(x, y, 6) > 0.72) px(x, y, '#6b6d70');
+      break;
+    case 'cobblestone':
+      fillNoise('#7d7f84', 32, 7);
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          if (y % 5 === 0 || (x + (Math.floor(y / 5) % 2) * 3) % 6 === 0) {
+            px(x, y, '#54565a');
+          }
+        }
+      }
+      break;
+    case 'wood_side':
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const stripe = (x % 3 === 0 ? -18 : 6) + Math.round((ph(x, y, 8) - 0.5) * 18);
+          px(x, y, shade('#6e4e2e', stripe));
+        }
+      }
+      break;
+    case 'wood_top':
+      fillNoise('#b8925d', 16, 9);
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const dist = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+          if (dist > 6.4) px(x, y, '#593e24');
+          else if (Math.floor(dist) % 2 === 0) px(x, y, '#9b7746');
+        }
+      }
+      break;
+    case 'planks':
+      fillNoise('#b68952', 18, 10);
+      for (let y = 0; y < 16; y++) {
+        if (y % 4 === 0) {
+          for (let x = 0; x < 16; x++) px(x, y, '#845f34');
+        }
+      }
+      for (let row = 0; row < 4; row++) {
+        const sx = (row * 5 + 3) % 14 + 1;
+        for (let dy = 1; dy < 4; dy++) px(sx, row * 4 + dy, '#845f34');
+      }
+      break;
+    case 'leaves':
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = ph(x, y, 11);
+          if (v < 0.16) continue; // transparent holes!
+          px(x, y, v > 0.65 ? '#489132' : '#316e24');
+        }
+      }
+      break;
+    case 'sand':
+      fillNoise('#dfd29c', 22, 12);
+      break;
+    case 'water':
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const wave = Math.sin((x + y * 0.5) * 0.8) * 12;
+          ctx.fillStyle = `rgba(${Math.round(36 + wave)}, ${Math.round(118 + wave)}, ${Math.round(215 + wave * 0.5)}, 0.72)`;
+          ctx.fillRect(ox + x, oy + y, 1, 1);
+        }
+      }
+      break;
+    case 'bedrock':
+      fillNoise('#3a3b3e', 55, 13);
+      break;
+    case 'coal_ore':
+    case 'iron_ore':
+    case 'gold_ore':
+    case 'diamond_ore': {
+      fillNoise('#828488', 22, 14);
+      const oreColors = {
+        coal_ore: '#1e1e22',
+        iron_ore: '#d8b498',
+        gold_ore: '#facc15',
+        diamond_ore: '#38bdf8',
+      };
+      const c = oreColors[name];
+      const specks = [[3,3],[4,3],[3,4],[10,4],[11,4],[11,5],[6,9],[7,9],[7,10],[12,11],[13,11],[3,12],[4,12]];
+      for (const [sx, sy] of specks) px(sx, sy, c);
+      break;
+    }
+    case 'glass':
+      ctx.fillStyle = 'rgba(205, 240, 255, 0.22)';
+      ctx.fillRect(ox, oy, 16, 16);
+      for (let i = 0; i < 16; i++) {
+        px(i, 0, '#cdeeff'); px(i, 15, '#cdeeff');
+        px(0, i, '#cdeeff'); px(15, i, '#cdeeff');
+      }
+      px(3, 3, '#ffffff'); px(4, 3, '#ffffff'); px(3, 4, '#ffffff');
+      px(11, 12, '#e0f7ff'); px(12, 11, '#e0f7ff');
+      break;
+    case 'brick':
+      fillNoise('#9e4736', 24, 16);
+      for (let y = 0; y < 16; y++) {
+        if (y % 4 === 0) {
+          for (let x = 0; x < 16; x++) px(x, y, '#c7c1b8');
+        } else {
+          const offset = (Math.floor(y / 4) % 2) * 4;
+          for (let x = offset; x < 16; x += 8) px(x, y, '#c7c1b8');
+        }
+      }
+      break;
+    case 'snow':
+      fillNoise('#eef6ff', 14, 17);
+      break;
+    case 'snow_side':
+      fillNoise('#866043', 24, 18);
+      for (let x = 0; x < 16; x++) {
+        const drop = 4 + Math.floor(ph(x, 1, 18) * 3);
+        for (let y = 0; y < drop; y++) px(x, y, '#eef6ff');
+      }
+      break;
+    case 'ice':
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const n = ph(x, y, 19);
+          ctx.fillStyle = `rgba(${150 + Math.round(n * 35)}, ${210 + Math.round(n * 30)}, 255, 0.78)`;
+          ctx.fillRect(ox + x, oy + y, 1, 1);
+        }
+      }
+      break;
+    case 'craft_top':
+      fillNoise('#b68952', 14, 20);
+      for (let i = 0; i < 16; i++) {
+        px(i, 0, '#6e4720'); px(i, 15, '#6e4720'); px(0, i, '#6e4720'); px(15, i, '#6e4720');
+      }
+      for (let i = 2; i < 14; i++) {
+        px(5, i, '#593616'); px(10, i, '#593616'); px(i, 5, '#593616'); px(i, 10, '#593616');
+      }
+      break;
+    case 'craft_side':
+      fillNoise('#a87943', 16, 21);
+      for (let x = 0; x < 16; x++) { px(x, 0, '#6e4720'); px(x, 1, '#6e4720'); px(x, 15, '#6e4720'); }
+      for (let y = 4; y < 12; y++) { px(4, y, '#475569'); px(11, y, '#334155'); }
+      px(3, 5, '#94a3b8'); px(5, 5, '#94a3b8');
+      break;
+    case 'furnace_top':
+      fillNoise('#787a7f', 22, 22);
+      for (let i = 0; i < 16; i++) { px(i, 0, '#52525b'); px(i, 15, '#52525b'); px(0, i, '#52525b'); px(15, i, '#52525b'); }
+      break;
+    case 'furnace_side':
+      fillNoise('#787a7f', 22, 23);
+      for (let y = 3; y <= 7; y++) for (let x = 3; x <= 12; x++) px(x, y, '#27272a');
+      for (let y = 10; y <= 13; y++) for (let x = 4; x <= 11; x++) px(x, y, y === 12 ? '#f97316' : '#18181b');
+      break;
+    case 'torch':
+      for (let y = 5; y < 16; y++) { px(7, y, '#85582d'); px(8, y, '#6e4720'); }
+      for (let y = 2; y <= 5; y++) { px(7, y, '#fde047'); px(8, y, '#f97316'); }
+      px(7, 1, '#fef08a'); px(8, 2, '#fb923c');
+      break;
+    case 'tnt_top':
+      fillNoise('#b91c1c', 18, 24);
+      for (let y = 5; y < 11; y++) for (let x = 5; x < 11; x++) px(x, y, '#3f3f46');
+      px(7, 7, '#facc15'); px(8, 8, '#facc15');
+      break;
+    case 'tnt_side':
+      fillNoise('#dc2626', 20, 25);
+      for (let y = 5; y <= 10; y++) for (let x = 0; x < 16; x++) px(x, y, '#f8fafc');
+      // Pixel "TNT"
+      for (let x = 2; x <= 4; x++) px(x, 6, '#111827');
+      for (let y = 6; y <= 9; y++) px(3, y, '#111827');
+      for (let y = 6; y <= 9; y++) { px(6, y, '#111827'); px(9, y, '#111827'); }
+      px(7, 7, '#111827'); px(8, 8, '#111827');
+      for (let x = 11; x <= 13; x++) px(x, 6, '#111827');
+      for (let y = 6; y <= 9; y++) px(12, y, '#111827');
+      break;
+    case 'bookshelf':
+      fillNoise('#b68952', 14, 26);
+      for (let row of [2, 9]) {
+        const colors = ['#dc2626', '#2563eb', '#16a34a', '#d97706', '#7c3aed', '#0891b2'];
+        for (let x = 1; x < 15; x++) {
+          const c = colors[(x + row) % colors.length];
+          for (let dy = 0; dy < 5; dy++) px(x, row + dy, x % 2 === 0 ? c : shade(c, -22));
+        }
+      }
+      break;
+    case 'cactus_top':
+      fillNoise('#2f7d32', 20, 27);
+      for (let i = 0; i < 16; i++) { px(i, 0, '#1b5e20'); px(i, 15, '#1b5e20'); px(0, i, '#1b5e20'); px(15, i, '#1b5e20'); }
+      break;
+    case 'cactus_side':
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          px(x, y, x % 4 === 0 ? '#1b5e20' : shade('#2e7d32', Math.round((ph(x, y, 28) - 0.5) * 20)));
+        }
+      }
+      px(3, 4, '#111827'); px(11, 7, '#111827'); px(7, 12, '#111827');
+      break;
+    case 'wool_white':
+      fillNoise('#eceef2', 16, 29);
+      break;
+    case 'wool_red':
+      fillNoise('#dc2626', 22, 30);
+      break;
+    case 'wool_blue':
+      fillNoise('#2563eb', 22, 31);
+      break;
+    case 'wool_yellow':
+      fillNoise('#eab308', 22, 32);
+      break;
+    case 'glowstone':
+      fillNoise('#f5c542', 45, 33);
+      for (let y = 0; y < 16; y += 3) for (let x = 0; x < 16; x += 4) px(x, y, '#fef08a');
+      break;
+    default:
+      fillNoise('#ff00ff', 10, 99);
+  }
+}
+
+let cachedAtlas = null;
+
+export function getTextureAtlas() {
+  if (cachedAtlas) return cachedAtlas;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_COLS * TILE_SIZE;
+  canvas.height = ATLAS_ROWS * TILE_SIZE;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const uvMap = {};
+  TILE_NAMES.forEach((name, idx) => {
+    const col = idx % ATLAS_COLS;
+    const row = Math.floor(idx / ATLAS_COLS);
+    drawTile(ctx, col * TILE_SIZE, row * TILE_SIZE, name);
+    const u0 = col / ATLAS_COLS;
+    const u1 = (col + 1) / ATLAS_COLS;
+    // Flip Y for Three.js UV coordinates (0 at bottom, 1 at top)
+    const v1 = 1 - row / ATLAS_ROWS;
+    const v0 = 1 - (row + 1) / ATLAS_ROWS;
+    const pad = 0.001;
+    uvMap[name] = { u0: u0 + pad, v0: v0 + pad, u1: u1 - pad, v1: v1 - pad, col, row };
+  });
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = false;
+
+  const opaqueMaterial = new THREE.MeshLambertMaterial({
+    map: texture,
+    vertexColors: true,
+  });
+
+  const transparentMaterial = new THREE.MeshLambertMaterial({
+    map: texture,
+    vertexColors: true,
+    transparent: true,
+    alphaTest: 0.1,
+    side: THREE.DoubleSide,
+  });
+
+  // Pre-render 32x32 UI icon data URLs for every block & item
+  const icons = {};
+  const iconCanvas = document.createElement('canvas');
+  iconCanvas.width = 32;
+  iconCanvas.height = 32;
+  const ictx = iconCanvas.getContext('2d');
+  ictx.imageSmoothingEnabled = false;
+
+  for (const [idStr, def] of Object.entries(BLOCK_DEFS)) {
+    const id = Number(idStr);
+    if (id === 0 || !def.faces) continue;
+    ictx.clearRect(0, 0, 32, 32);
+    const tileName = def.faces.side || def.faces.all || def.faces.top;
+    const uv = uvMap[tileName];
+    if (uv) {
+      ictx.drawImage(canvas, uv.col * TILE_SIZE, uv.row * TILE_SIZE, TILE_SIZE, TILE_SIZE, 2, 2, 28, 28);
+      if (def.faces.top && def.faces.top !== tileName) {
+        const topUv = uvMap[def.faces.top];
+        ictx.drawImage(canvas, topUv.col * TILE_SIZE, topUv.row * TILE_SIZE, TILE_SIZE, TILE_SIZE, 2, 2, 28, 8);
+      }
+      ictx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ictx.lineWidth = 2;
+      ictx.strokeRect(2, 2, 28, 28);
+    }
+    icons[id] = iconCanvas.toDataURL();
+  }
+
+  for (const [idStr, def] of Object.entries(ITEM_DEFS)) {
+    const id = Number(idStr);
+    ictx.clearRect(0, 0, 32, 32);
+    drawItemIcon(ictx, def);
+    icons[id] = iconCanvas.toDataURL();
+  }
+
+  cachedAtlas = { texture, opaqueMaterial, transparentMaterial, uvMap, icons };
+  return cachedAtlas;
+}
+
+function drawItemIcon(ctx, def) {
+  const c = def.color;
+  const handle = '#8b5a2b';
+  const r = (x, y, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x * 2, y * 2, w * 2, h * 2); };
+
+  switch (def.iconType) {
+    case 'stick':
+      for (let i = 0; i < 10; i++) r(3 + i, 12 - i, 2, 2, handle);
+      break;
+    case 'gem':
+      r(6, 3, 4, 10, c); r(4, 5, 8, 6, c); r(5, 4, 2, 2, '#ffffff');
+      break;
+    case 'ingot':
+      r(3, 6, 10, 5, c); r(4, 5, 8, 2, '#ffffff'); r(3, 10, 10, 1, 'rgba(0,0,0,0.25)');
+      break;
+    case 'apple':
+      r(5, 5, 6, 7, '#ef4444'); r(4, 6, 8, 5, '#dc2626'); r(7, 3, 2, 2, '#65a30d'); r(6, 6, 2, 2, '#fca5a5');
+      break;
+    case 'meat':
+      r(4, 5, 8, 6, '#b45309'); r(5, 6, 6, 4, '#d97706'); r(6, 7, 3, 2, '#fde68a');
+      break;
+    case 'pickaxe':
+      for (let i = 0; i < 8; i++) r(3 + i, 12 - i, 2, 2, handle);
+      r(4, 2, 8, 2, c); r(11, 3, 2, 2, c); r(12, 5, 2, 4, c);
+      break;
+    case 'axe':
+      for (let i = 0; i < 8; i++) r(3 + i, 12 - i, 2, 2, handle);
+      r(7, 2, 5, 3, c); r(9, 4, 4, 4, c);
+      break;
+    case 'shovel':
+      for (let i = 0; i < 7; i++) r(3 + i, 12 - i, 2, 2, handle);
+      r(9, 2, 4, 4, c); r(10, 3, 3, 3, c);
+      break;
+    case 'sword':
+      r(3, 12, 2, 2, handle); r(4, 11, 2, 2, handle);
+      r(4, 9, 4, 2, '#52525b'); r(6, 10, 2, 2, '#52525b');
+      for (let i = 0; i < 7; i++) r(6 + i, 9 - i, 2, 2, c);
+      break;
+  }
+}
+
+export function getFaceUV(blockId, faceDir) {
+  const atlas = getTextureAtlas();
+  const def = BLOCK_DEFS[blockId];
+  if (!def || !def.faces) return atlas.uvMap.dirt;
+  let key = def.faces.all;
+  if (!key) {
+    if (faceDir === 'top') key = def.faces.top;
+    else if (faceDir === 'bottom') key = def.faces.bottom;
+    else key = def.faces.side;
+  }
+  return atlas.uvMap[key] || atlas.uvMap.dirt;
+}
