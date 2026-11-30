@@ -460,11 +460,22 @@ export class ParticleManager {
     this.scene = scene;
     this.particles = [];
     this.geo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+    this.matCache = new Map();
+  }
+
+  getMat(colorHex) {
+    let mat = this.matCache.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshLambertMaterial({ color: colorHex });
+      this.matCache.set(colorHex, mat);
+    }
+    return mat;
   }
 
   burst(x, y, z, colorHex = 0x866043, count = 10) {
-    const mat = new THREE.MeshLambertMaterial({ color: colorHex });
+    const mat = this.getMat(colorHex);
     for (let i = 0; i < count; i++) {
+      if (this.particles.length > 140) break;
       const m = new THREE.Mesh(this.geo, mat);
       m.position.set(x + 0.2 + Math.random() * 0.6, y + 0.2 + Math.random() * 0.6, z + 0.2 + Math.random() * 0.6);
       this.scene.add(m);
@@ -473,9 +484,26 @@ export class ParticleManager {
         vx: (Math.random() - 0.5) * 4.5,
         vy: 1.5 + Math.random() * 3.5,
         vz: (Math.random() - 0.5) * 4.5,
+        grav: 14,
         life: 0.45 + Math.random() * 0.35,
       });
     }
+  }
+
+  emitEmber(x, y, z, isCampfire = false) {
+    if (this.particles.length > 140) return;
+    const col = Math.random() < 0.55 ? (isCampfire ? 0x64748b : 0xf97316) : 0xfacc15;
+    const m = new THREE.Mesh(this.geo, this.getMat(col));
+    m.position.set(x + (Math.random() - 0.5) * 0.3, y, z + (Math.random() - 0.5) * 0.3);
+    this.scene.add(m);
+    this.particles.push({
+      mesh: m,
+      vx: (Math.random() - 0.5) * 0.35,
+      vy: 0.9 + Math.random() * 0.9,
+      vz: (Math.random() - 0.5) * 0.35,
+      grav: -0.4,
+      life: isCampfire ? 1.1 : 0.65,
+    });
   }
 
   update(dt) {
@@ -483,13 +511,13 @@ export class ParticleManager {
       const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) { this.scene.remove(p.mesh); this.particles.splice(i, 1); continue; }
-      p.vy -= 14 * dt;
+      p.vy -= (p.grav ?? 14) * dt;
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y += p.vy * dt;
       p.mesh.position.z += p.vz * dt;
-      p.mesh.rotation.x += dt * 5;
-      p.mesh.rotation.y += dt * 4;
-      p.mesh.scale.setScalar(Math.max(0.1, p.life * 1.4));
+      p.mesh.rotation.x += dt * 4;
+      p.mesh.rotation.y += dt * 3;
+      p.mesh.scale.setScalar(Math.max(0.12, Math.min(1.1, p.life * 1.2)));
     }
   }
 
@@ -503,33 +531,97 @@ export class AtmosphereSystem {
   constructor(scene) {
     this.scene = scene;
     this.weather = 'clear';
+    this.elapsed = 0;
 
+    // Custom GLSL Atmospheric Gradient Sky Dome with Sun Halo
+    this.skyUniforms = {
+      uZenithColor: { value: new THREE.Color(0x2b7de9) },
+      uHorizonColor: { value: new THREE.Color(0xa6dcf8) },
+      uGroundColor: { value: new THREE.Color(0x6ba7cf) },
+      uSunDir: { value: new THREE.Vector3(0.4, 0.8, -0.3).normalize() },
+      uSunColor: { value: new THREE.Color(0xfff4c2) },
+      uSunIntensity: { value: 1.0 },
+    };
+    const skyGeo = new THREE.SphereGeometry(185, 24, 16);
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: this.skyUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uZenithColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uGroundColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uSunIntensity;
+        varying vec3 vWorldDir;
+        void main() {
+          vec3 dir = normalize(vWorldDir);
+          float h = dir.y;
+          vec3 col = h >= 0.0
+            ? mix(uHorizonColor, uZenithColor, pow(clamp(h, 0.0, 1.0), 0.55))
+            : mix(uHorizonColor, uGroundColor, pow(clamp(-h, 0.0, 1.0), 0.6));
+          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+          float halo = pow(sunDot, 12.0) * 0.35 + pow(sunDot, 120.0) * 0.85;
+          col += uSunColor * halo * uSunIntensity;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+    this.scene.add(this.skyDome);
+
+    // Multi-layered soft volumetric voxel clouds
     this.cloudGroup = new THREE.Group();
-    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.82, fog: true });
-    this.cloudMat = cloudMat;
-    for (let i = 0; i < 24; i++) {
-      const w = 6 + Math.floor(Math.random() * 12);
-      const d = 5 + Math.floor(Math.random() * 10);
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 1.6, d), cloudMat);
-      m.position.set((Math.random() - 0.5) * 180, 62 + Math.random() * 6, (Math.random() - 0.5) * 180);
+    this.cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.86, fog: true });
+    for (let i = 0; i < 28; i++) {
+      const w = 7 + Math.floor(Math.random() * 14);
+      const d = 6 + Math.floor(Math.random() * 11);
+      const h = 1.6 + (Math.random() > 0.6 ? 1.2 : 0);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.cloudMat);
+      m.position.set((Math.random() - 0.5) * 200, 62 + Math.random() * 8, (Math.random() - 0.5) * 200);
       this.cloudGroup.add(m);
     }
     this.scene.add(this.cloudGroup);
 
+    // Night starfield
     const starPositions = [];
-    for (let i = 0; i < 320; i++) {
+    for (let i = 0; i < 380; i++) {
       const theta = Math.random() * Math.PI * 2;
-      const phi = Math.random() * Math.PI * 0.45;
-      const r = 135;
+      const phi = Math.random() * Math.PI * 0.46;
+      const r = 155;
       starPositions.push(r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
-    this.starMat = new THREE.PointsMaterial({ color: 0xf8fafc, size: 1.4, transparent: true, opacity: 0, fog: false });
+    this.starMat = new THREE.PointsMaterial({ color: 0xf8fafc, size: 1.5, transparent: true, opacity: 0, fog: false });
     this.stars = new THREE.Points(starGeo, this.starMat);
     this.scene.add(this.stars);
 
-    const rainCount = 420;
+    // Ambient floating fireflies (night) / sunlit pollen motes (day)
+    const moteCount = 90;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * 28;
+      motePos[i * 3 + 1] = (Math.random() - 0.3) * 14;
+      motePos[i * 3 + 2] = (Math.random() - 0.5) * 28;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    this.moteMat = new THREE.PointsMaterial({ color: 0xfef08a, size: 0.2, transparent: true, opacity: 0.55 });
+    this.motes = new THREE.Points(moteGeo, this.moteMat);
+    this.scene.add(this.motes);
+
+    // Weather rain/snow particles
+    const rainCount = 460;
     const rainPos = new Float32Array(rainCount * 3);
     for (let i = 0; i < rainCount; i++) {
       rainPos[i * 3] = (Math.random() - 0.5) * 32;
@@ -549,17 +641,50 @@ export class AtmosphereSystem {
     this.rainPoints.visible = this.weather === 'rain';
   }
 
+  setMotesEnabled(enabled) {
+    this.motes.visible = !!enabled;
+  }
+
+  updateSkyColors(zenith, horizon, ground, sunDir, sunColor, sunIntensity, underwater) {
+    this.skyDome.visible = !underwater;
+    this.skyUniforms.uZenithColor.value.copy(zenith);
+    this.skyUniforms.uHorizonColor.value.copy(horizon);
+    this.skyUniforms.uGroundColor.value.copy(ground);
+    this.skyUniforms.uSunDir.value.copy(sunDir).normalize();
+    this.skyUniforms.uSunColor.value.copy(sunColor);
+    this.skyUniforms.uSunIntensity.value = sunIntensity;
+  }
+
   update(dt, camPos, daylight, isSnowBiome) {
+    this.elapsed += dt;
+    this.skyDome.position.copy(camPos);
+
     this.cloudGroup.position.set(camPos.x, 0, camPos.z);
     for (const c of this.cloudGroup.children) {
-      c.position.x += dt * 1.4;
-      if (c.position.x > 95) c.position.x = -95;
+      c.position.x += dt * 1.45;
+      if (c.position.x > 105) c.position.x = -105;
     }
-    const cloudLum = this.weather === 'rain' ? 0.52 + daylight * 0.25 : 0.35 + daylight * 0.65;
+    const cloudLum = this.weather === 'rain' ? 0.45 + daylight * 0.28 : 0.28 + daylight * 0.72;
     this.cloudMat.color.setRGB(cloudLum, cloudLum, cloudLum + 0.04);
 
     this.stars.position.copy(camPos);
-    this.starMat.opacity = Math.max(0, (0.45 - daylight) * 2.0);
+    const starTwinkle = 0.85 + Math.sin(this.elapsed * 2.5) * 0.15;
+    this.starMat.opacity = Math.max(0, (0.45 - daylight) * 2.1) * starTwinkle;
+
+    // Ambient fireflies / pollen motes
+    if (this.motes.visible) {
+      this.motes.position.set(camPos.x, camPos.y, camPos.z);
+      const isNight = daylight < 0.35;
+      this.moteMat.color.setHex(isNight ? 0xa3e635 : 0xfffbeb);
+      this.moteMat.opacity = isNight ? 0.72 : 0.28;
+      this.moteMat.size = isNight ? 0.24 : 0.14;
+      const arr = this.motes.geometry.attributes.position.array;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i] += Math.sin(this.elapsed * 0.8 + i) * dt * 0.35;
+        arr[i + 1] += Math.cos(this.elapsed * 1.1 + i * 0.5) * dt * 0.25;
+      }
+      this.motes.geometry.attributes.position.needsUpdate = true;
+    }
 
     if (this.weather === 'rain') {
       this.rainPoints.position.set(camPos.x, camPos.y - 6, camPos.z);

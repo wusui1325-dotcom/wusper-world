@@ -579,10 +579,64 @@ export function getTextureAtlas() {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.generateMipmaps = false;
 
+  // Shared shader uniforms updated every frame by GameEngine
+  const shaderUniforms = {
+    uTime: { value: 0 },
+    uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
+    uDaylight: { value: 1.0 },
+  };
+
   const opaqueMaterial = new THREE.MeshLambertMaterial({ map: texture, vertexColors: true });
+
   const transparentMaterial = new THREE.MeshLambertMaterial({
     map: texture, vertexColors: true, transparent: true, alphaTest: 0.1, side: THREE.DoubleSide,
   });
+
+  // Gently wind-swaying foliage/plant material
+  const foliageMaterial = new THREE.MeshLambertMaterial({
+    map: texture, vertexColors: true, transparent: true, alphaTest: 0.15, side: THREE.DoubleSide,
+  });
+  foliageMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = shaderUniforms.uTime;
+    shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+       float sway = sin(uTime * 2.1 + position.x * 0.7 + position.z * 0.7) * 0.045;
+       transformed.x += sway;
+       transformed.z += cos(uTime * 1.7 + position.z * 0.8) * 0.03;`
+    );
+  };
+
+  // Animated shimmering water material with wave ripples & sun sparkle
+  const waterMaterial = new THREE.MeshPhongMaterial({
+    map: texture,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.78,
+    shininess: 85,
+    specular: new THREE.Color(0xdff6ff),
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  waterMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = shaderUniforms.uTime;
+    shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+       float wave = sin(uTime * 2.4 + position.x * 0.85 + position.z * 0.65) * 0.055
+                  + cos(uTime * 1.9 + position.z * 1.1) * 0.035;
+       transformed.y += wave;`
+    );
+    shader.fragmentShader = 'uniform float uTime;\n' + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `float shimmer = 0.04 * sin(uTime * 3.0 + vMapUv.x * 120.0 + vMapUv.y * 90.0);
+       gl_FragColor.rgb += vec3(shimmer * 0.5, shimmer * 0.8, shimmer);
+       #include <dithering_fragment>`
+    );
+  };
 
   const icons = {};
   const iconCanvas = document.createElement('canvas');
@@ -641,7 +695,7 @@ export function getTextureAtlas() {
     crackTextures.push(ct);
   }
 
-  cachedAtlas = { texture, opaqueMaterial, transparentMaterial, uvMap, icons, crackTextures };
+  cachedAtlas = { texture, opaqueMaterial, transparentMaterial, foliageMaterial, waterMaterial, shaderUniforms, uvMap, icons, crackTextures };
   return cachedAtlas;
 }
 

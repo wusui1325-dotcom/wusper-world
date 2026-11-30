@@ -20,10 +20,29 @@ export class VoxelWorld {
     this.deltas = new Map();
     this.pendingDeltas = [];
     this.renderDistance = 5;
+    this.shadowsEnabled = true;
     this.atlas = getTextureAtlas();
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.torchLights = new Map();
+    this.fireSources = new Map(); // "x,y,z" -> { x, y, z, isCampfire }
+  }
+
+  setShadowsEnabled(enabled) {
+    this.shadowsEnabled = !!enabled;
+    for (const chunk of this.chunks.values()) {
+      if (chunk.opaqueMesh) {
+        chunk.opaqueMesh.castShadow = this.shadowsEnabled;
+        chunk.opaqueMesh.receiveShadow = this.shadowsEnabled;
+      }
+      if (chunk.foliageMesh) {
+        chunk.foliageMesh.castShadow = this.shadowsEnabled;
+        chunk.foliageMesh.receiveShadow = this.shadowsEnabled;
+      }
+      if (chunk.waterMesh) {
+        chunk.waterMesh.receiveShadow = this.shadowsEnabled;
+      }
+    }
   }
 
   loadDeltas(blocksArray) {
@@ -53,7 +72,7 @@ export class VoxelWorld {
       }
     }
 
-    chunk = { cx, cz, data, opaqueMesh: null, transMesh: null, dirty: true };
+    chunk = { cx, cz, data, opaqueMesh: null, transMesh: null, foliageMesh: null, waterMesh: null, dirty: true };
     this.chunks.set(key, chunk);
     return chunk;
   }
@@ -125,9 +144,15 @@ export class VoxelWorld {
         this.group.add(light);
         this.torchLights.set(dk, light);
       }
-    } else if (this.torchLights.has(dk)) {
-      this.group.remove(this.torchLights.get(dk));
-      this.torchLights.delete(dk);
+      if (blockId === BLOCK.CAMPFIRE || blockId === BLOCK.TORCH) {
+        this.fireSources.set(dk, { x: ix + 0.5, y: iy + (blockId === BLOCK.CAMPFIRE ? 0.55 : 0.78), z: iz + 0.5, isCampfire: blockId === BLOCK.CAMPFIRE });
+      }
+    } else {
+      if (this.torchLights.has(dk)) {
+        this.group.remove(this.torchLights.get(dk));
+        this.torchLights.delete(dk);
+      }
+      this.fireSources.delete(dk);
     }
     return true;
   }
@@ -158,15 +183,16 @@ export class VoxelWorld {
     return { x: 0.5, y: 36, z: 0.5 };
   }
 
-  updateChunksAround(px, pz, maxBuildsPerFrame = 3) {
+  // Time-budgeted chunk loading & meshing for silky-smooth frame pacing
+  updateChunksAround(px, pz, maxBuilds = 3, budgetMs = 6.5) {
+    const start = performance.now();
     const pcx = Math.floor(px / CHUNK_SIZE);
     const pcz = Math.floor(pz / CHUNK_SIZE);
     const rd = this.renderDistance;
 
     for (const [key, chunk] of this.chunks.entries()) {
       if (Math.abs(chunk.cx - pcx) > rd + 1 || Math.abs(chunk.cz - pcz) > rd + 1) {
-        if (chunk.opaqueMesh) { this.group.remove(chunk.opaqueMesh); chunk.opaqueMesh.geometry.dispose(); }
-        if (chunk.transMesh) { this.group.remove(chunk.transMesh); chunk.transMesh.geometry.dispose(); }
+        this.disposeChunkMeshes(chunk);
         this.chunks.delete(key);
       }
     }
@@ -181,15 +207,25 @@ export class VoxelWorld {
     }
     toCheck.sort((a, b) => a[2] - b[2]);
 
-    // Pre-ensure chunk data first so border culling works cleanly
     for (const [cx, cz] of toCheck) this.ensureChunk(cx, cz);
 
     let built = 0;
     for (const [cx, cz] of toCheck) {
       const chunk = this.chunks.get(this.chunkKey(cx, cz));
-      if (chunk && chunk.dirty && built < maxBuildsPerFrame) {
+      if (chunk && chunk.dirty) {
         this.rebuildChunkMesh(chunk);
         built++;
+        if (built >= maxBuilds || (maxBuilds < 10 && performance.now() - start > budgetMs)) break;
+      }
+    }
+  }
+
+  disposeChunkMeshes(chunk) {
+    for (const key of ['opaqueMesh', 'transMesh', 'foliageMesh', 'waterMesh']) {
+      if (chunk[key]) {
+        this.group.remove(chunk[key]);
+        chunk[key].geometry.dispose();
+        chunk[key] = null;
       }
     }
   }
@@ -214,7 +250,7 @@ export class VoxelWorld {
       c = this.isOpaqueOccluder(ax + sx, ay + sy, az) ? 1 : 0;
     }
     const occ = s1 && s2 ? 3 : s1 + s2 + c;
-    return [1.0, 0.86, 0.73, 0.60][occ];
+    return [1.0, 0.85, 0.71, 0.56][occ];
   }
 
   rebuildChunkMesh(chunk) {
@@ -223,6 +259,8 @@ export class VoxelWorld {
     const ox = cx * CHUNK_SIZE, oz = cz * CHUNK_SIZE;
     const op = { pos: [], norm: [], uv: [], col: [], idx: [] };
     const tr = { pos: [], norm: [], uv: [], col: [], idx: [] };
+    const fl = { pos: [], norm: [], uv: [], col: [], idx: [] };
+    const wt = { pos: [], norm: [], uv: [], col: [], idx: [] };
 
     const pushCross = (buf, wx, y, wz, uv) => {
       const quads = [
@@ -235,7 +273,7 @@ export class VoxelWorld {
           buf.pos.push(wx + qx, y + qy, wz + qz);
           buf.norm.push(0, 1, 0);
           buf.uv.push(uF ? uv.u1 : uv.u0, vF ? uv.v1 : uv.v0);
-          buf.col.push(0.92, 0.96, 0.92);
+          buf.col.push(0.94, 0.98, 0.92);
         }
         buf.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
@@ -287,14 +325,14 @@ export class VoxelWorld {
 
           const wx = ox + lx, wz = oz + lz;
 
-          if (def.cross) { pushCross(tr, wx, y, wz, getFaceUV(b, 'side')); continue; }
-          if (b === BLOCK.TORCH) { pushScaledBox(tr, wx, y, wz, b, 0.24, 0.72, 0.24, 0.38, 0, 0.38, 1.1); continue; }
+          if (def.cross) { pushCross(fl, wx, y, wz, getFaceUV(b, 'side')); continue; }
+          if (b === BLOCK.TORCH) { pushScaledBox(tr, wx, y, wz, b, 0.24, 0.72, 0.24, 0.38, 0, 0.38, 1.12); continue; }
           if (def.halfHeight) { pushScaledBox(tr, wx, y, wz, b, 1.0, 0.52, 1.0, 0, 0, 0, def.light ? 1.15 : 1.0); continue; }
           if (def.post) { pushScaledBox(tr, wx, y, wz, b, 0.36, 1.0, 0.36, 0.32, 0, 0.32, 1.0); continue; }
           if (def.slim) { pushScaledBox(tr, wx, y, wz, b, 0.16, 1.0, 1.0, 0.0, 0, 0, 1.0); continue; }
           if (def.climbable) { pushScaledBox(tr, wx, y, wz, b, 0.9, 1.0, 0.14, 0.05, 0, 0.43, 1.0); continue; }
 
-          const targetBuf = def.transparent ? tr : op;
+          const targetBuf = def.liquid ? wt : b === BLOCK.LEAVES ? fl : def.transparent ? tr : op;
           for (const face of FACES) {
             const [nx, ny, nz] = face.norm;
             const nb = this.getBlock(wx + nx, y + ny, wz + nz);
@@ -308,12 +346,12 @@ export class VoxelWorld {
             }
 
             const uv = getFaceUV(b, face.dir);
-            const shade = def.light ? 1.12 : face.shade;
+            const shade = def.light ? 1.14 : face.shade;
 
             if (def.liquid && face.dir === 'top') {
               const baseIndex = targetBuf.pos.length / 3;
               for (const [cx0, cy0, cz0, uF, vF] of face.corners) {
-                targetBuf.pos.push(wx + cx0, y + cy0 * 0.88, wz + cz0);
+                targetBuf.pos.push(wx + cx0, y + cy0 * 0.86, wz + cz0);
                 targetBuf.norm.push(nx, ny, nz);
                 targetBuf.uv.push(uF ? uv.u1 : uv.u0, vF ? uv.v1 : uv.v0);
                 targetBuf.col.push(shade, shade, shade);
@@ -327,30 +365,27 @@ export class VoxelWorld {
       }
     }
 
-    if (chunk.opaqueMesh) { this.group.remove(chunk.opaqueMesh); chunk.opaqueMesh.geometry.dispose(); chunk.opaqueMesh = null; }
-    if (chunk.transMesh) { this.group.remove(chunk.transMesh); chunk.transMesh.geometry.dispose(); chunk.transMesh = null; }
+    this.disposeChunkMeshes(chunk);
 
-    if (op.pos.length > 0) {
+    const buildMesh = (buf, mat, castShadow, receiveShadow) => {
+      if (buf.pos.length === 0) return null;
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(op.pos, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(op.norm, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(op.uv, 2));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(op.col, 3));
-      geo.setIndex(op.idx);
-      chunk.opaqueMesh = new THREE.Mesh(geo, this.atlas.opaqueMaterial);
-      this.group.add(chunk.opaqueMesh);
-    }
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.norm, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
+      geo.setIndex(buf.idx);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = castShadow && this.shadowsEnabled;
+      mesh.receiveShadow = receiveShadow && this.shadowsEnabled;
+      this.group.add(mesh);
+      return mesh;
+    };
 
-    if (tr.pos.length > 0) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(tr.pos, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(tr.norm, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(tr.uv, 2));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(tr.col, 3));
-      geo.setIndex(tr.idx);
-      chunk.transMesh = new THREE.Mesh(geo, this.atlas.transparentMaterial);
-      this.group.add(chunk.transMesh);
-    }
+    chunk.opaqueMesh = buildMesh(op, this.atlas.opaqueMaterial, true, true);
+    chunk.foliageMesh = buildMesh(fl, this.atlas.foliageMaterial, true, true);
+    chunk.transMesh = buildMesh(tr, this.atlas.transparentMaterial, false, true);
+    chunk.waterMesh = buildMesh(wt, this.atlas.waterMaterial, false, true);
   }
 
   raycast(origin, dir, maxDist = 6.2) {
@@ -383,13 +418,11 @@ export class VoxelWorld {
   }
 
   dispose() {
-    for (const chunk of this.chunks.values()) {
-      if (chunk.opaqueMesh) { this.group.remove(chunk.opaqueMesh); chunk.opaqueMesh.geometry.dispose(); }
-      if (chunk.transMesh) { this.group.remove(chunk.transMesh); chunk.transMesh.geometry.dispose(); }
-    }
+    for (const chunk of this.chunks.values()) this.disposeChunkMeshes(chunk);
     this.chunks.clear();
     for (const light of this.torchLights.values()) this.group.remove(light);
     this.torchLights.clear();
+    this.fireSources.clear();
     this.scene.remove(this.group);
   }
 }

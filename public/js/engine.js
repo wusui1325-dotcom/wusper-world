@@ -22,14 +22,18 @@ export class GameEngine {
     this.touchControlsEnabled = this.isTouchDevice;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isTouchDevice ? 1.5 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x87ceeb);
-    this.scene.fog = new THREE.Fog(0x87ceeb, 42, 92);
+    this.scene.fog = new THREE.FogExp2(0xa6dcf8, 0.0115);
+
+    this.graphicsQuality = localStorage.getItem('wusper_world_quality') || (this.isTouchDevice ? 'medium' : 'high');
+    this.emberTimer = 0;
 
     this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 240);
     this.scene.add(this.camera);
@@ -53,9 +57,21 @@ export class GameEngine {
     this.hemiLight = new THREE.HemisphereLight(0xdff4ff, 0x4b5563, 0.82);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 0.96);
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
     this.sunLight.position.set(40, 80, 30);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 5;
+    this.sunLight.shadow.camera.far = 160;
+    const sExtent = 44;
+    this.sunLight.shadow.camera.left = -sExtent;
+    this.sunLight.shadow.camera.right = sExtent;
+    this.sunLight.shadow.camera.top = sExtent;
+    this.sunLight.shadow.camera.bottom = -sExtent;
+    this.sunLight.shadow.bias = -0.0008;
+    this.sunLight.shadow.normalBias = 0.035;
     this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
 
     // Sun & Moon
     this.sunMesh = new THREE.Mesh(new THREE.BoxGeometry(9, 9, 9), new THREE.MeshBasicMaterial({ color: 0xfef08a, fog: false }));
@@ -63,6 +79,9 @@ export class GameEngine {
     this.scene.add(this.sunMesh, this.moonMesh);
 
     this.atmosphere = new AtmosphereSystem(this.scene);
+    const atlasForAniso = getTextureAtlas();
+    atlasForAniso.texture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.applyGraphicsQuality(this.graphicsQuality);
 
     // Selection wireframe + 3D crack overlay
     const boxGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.008, 1.008, 1.008));
@@ -196,6 +215,40 @@ export class GameEngine {
 
   setWeather(weather) { this.atmosphere.setWeather(weather); }
 
+  setGraphicsQuality(q) {
+    this.graphicsQuality = ['low', 'medium', 'high'].includes(q) ? q : 'medium';
+    localStorage.setItem('wusper_world_quality', this.graphicsQuality);
+    this.applyGraphicsQuality(this.graphicsQuality);
+  }
+
+  applyGraphicsQuality(q) {
+    const dpr = window.devicePixelRatio || 1;
+    if (q === 'low') {
+      this.renderer.setPixelRatio(Math.min(dpr, 1.0));
+      this.renderer.shadowMap.enabled = false;
+      this.sunLight.castShadow = false;
+      this.atmosphere?.setMotesEnabled(false);
+      if (this.world) this.world.setShadowsEnabled(false);
+    } else if (q === 'medium') {
+      this.renderer.setPixelRatio(Math.min(dpr, 1.5));
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      this.sunLight.shadow.mapSize.set(1024, 1024);
+      if (this.sunLight.shadow.map) { this.sunLight.shadow.map.dispose(); this.sunLight.shadow.map = null; }
+      this.atmosphere?.setMotesEnabled(true);
+      if (this.world) this.world.setShadowsEnabled(true);
+    } else {
+      this.renderer.setPixelRatio(Math.min(dpr, 2.0));
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      this.sunLight.shadow.mapSize.set(2048, 2048);
+      if (this.sunLight.shadow.map) { this.sunLight.shadow.map.dispose(); this.sunLight.shadow.map = null; }
+      this.atmosphere?.setMotesEnabled(true);
+      if (this.world) this.world.setShadowsEnabled(true);
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
   resetTouchStates() {
     this.joyTouchId = null;
     this.touchMoveX = 0;
@@ -304,6 +357,7 @@ export class GameEngine {
     this.timeOfDay = worldMeta.timeOfDay ?? 0.28;
     this.world = new VoxelWorld(this.scene, worldMeta.seed || 12345, worldMeta.terrain || 'classic');
     if (this.isTouchDevice) this.world.renderDistance = 4;
+    this.world.setShadowsEnabled(this.graphicsQuality !== 'low');
     this.world.loadDeltas(blocksArray);
 
     const spawn = this.world.getSpawnPoint();
@@ -1328,36 +1382,83 @@ export class GameEngine {
   updateSky(t) {
     const angle = (t - 0.25) * Math.PI * 2;
     const sunY = Math.sin(angle), sunX = Math.cos(angle);
-    this.sunMesh.position.set(this.camera.position.x + sunX * 115, this.camera.position.y + sunY * 115, this.camera.position.z - 30);
-    this.moonMesh.position.set(this.camera.position.x - sunX * 115, this.camera.position.y - sunY * 115, this.camera.position.z + 30);
-    this.sunLight.position.set(sunX * 60, Math.max(10, sunY * 80), -20);
+    const sunDir = new THREE.Vector3(sunX, sunY, -0.35).normalize();
 
-    const dayCol = new THREE.Color(this.atmosphere.weather === 'rain' ? 0x64748b : 0x7cc8f8);
-    const sunsetCol = new THREE.Color(0xf97316);
-    const nightCol = new THREE.Color(0x0b1026);
-    const sky = new THREE.Color();
+    this.sunMesh.position.set(this.camera.position.x + sunDir.x * 130, this.camera.position.y + sunDir.y * 130, this.camera.position.z + sunDir.z * 130);
+    this.moonMesh.position.set(this.camera.position.x - sunDir.x * 130, this.camera.position.y - sunDir.y * 130, this.camera.position.z - sunDir.z * 130);
 
-    if (sunY > 0.2) sky.copy(dayCol);
-    else if (sunY > -0.15) {
-      const f = (sunY + 0.15) / 0.35;
-      sky.copy(nightCol).lerp(sunsetCol, Math.min(1, f * 2)).lerp(dayCol, Math.max(0, (f - 0.5) * 2));
-    } else sky.copy(nightCol);
+    // Snap shadow target to 2-unit grid to prevent shadow swimming
+    const tx = Math.round(this.pos.x * 0.5) * 2;
+    const ty = Math.round(this.pos.y * 0.5) * 2;
+    const tz = Math.round(this.pos.z * 0.5) * 2;
+    const lightDir = sunY > -0.05 ? sunDir : sunDir.clone().negate();
+    this.sunLight.target.position.set(tx, ty, tz);
+    this.sunLight.position.set(tx + lightDir.x * 65, ty + Math.max(18, lightDir.y * 65), tz + lightDir.z * 65);
+
+    const isRain = this.atmosphere.weather === 'rain';
+    const dayZenith = new THREE.Color(isRain ? 0x475569 : 0x2574e8);
+    const dayHorizon = new THREE.Color(isRain ? 0x7b8ea3 : 0xaadff9);
+    const sunsetZenith = new THREE.Color(0x3b2d6b);
+    const sunsetHorizon = new THREE.Color(0xfb923c);
+    const nightZenith = new THREE.Color(0x060a1c);
+    const nightHorizon = new THREE.Color(0x131d3b);
+
+    const zenith = new THREE.Color();
+    const horizon = new THREE.Color();
+    const sunColor = new THREE.Color(0xfff5cc);
+
+    if (sunY > 0.22) {
+      zenith.copy(dayZenith);
+      horizon.copy(dayHorizon);
+    } else if (sunY > -0.16) {
+      const f = (sunY + 0.16) / 0.38;
+      if (f < 0.5) {
+        const k = f * 2;
+        zenith.copy(nightZenith).lerp(sunsetZenith, k);
+        horizon.copy(nightHorizon).lerp(sunsetHorizon, k);
+      } else {
+        const k = (f - 0.5) * 2;
+        zenith.copy(sunsetZenith).lerp(dayZenith, k);
+        horizon.copy(sunsetHorizon).lerp(dayHorizon, k);
+      }
+      sunColor.setHex(0xffa94d);
+    } else {
+      zenith.copy(nightZenith);
+      horizon.copy(nightHorizon);
+      sunColor.setHex(0x93c5fd);
+    }
+
+    const groundCol = horizon.clone().multiplyScalar(0.68);
+    const daylight = THREE.MathUtils.clamp((sunY + 0.18) / 0.48, 0, 1);
+    const rainDim = isRain ? 0.68 : 1.0;
+
+    this.atmosphere.updateSkyColors(zenith, horizon, groundCol, sunDir, sunColor, (isRain ? 0.25 : 0.95) * (0.2 + daylight * 0.8), this.headUnderwater);
 
     if (this.headUnderwater) {
       this.scene.background.setHex(0x1d4ed8);
       this.scene.fog.color.setHex(0x1e40af);
-      this.scene.fog.near = 2; this.scene.fog.far = 22;
+      this.scene.fog.density = 0.065;
     } else {
-      this.scene.background.copy(sky);
-      this.scene.fog.color.copy(sky);
-      this.scene.fog.near = this.atmosphere.weather === 'rain' ? 24 : 42;
-      this.scene.fog.far = this.atmosphere.weather === 'rain' ? 68 : 96;
+      this.scene.background.copy(horizon);
+      this.scene.fog.color.copy(horizon);
+      const rd = this.world ? this.world.renderDistance : 5;
+      const baseDensity = isRain ? 0.02 : (0.048 / Math.max(3, rd));
+      this.scene.fog.density = baseDensity;
     }
 
-    const daylight = THREE.MathUtils.clamp((sunY + 0.2) / 0.5, 0, 1);
-    const rainDim = this.atmosphere.weather === 'rain' ? 0.72 : 1.0;
-    this.sunLight.intensity = (0.16 + daylight * 0.88) * rainDim;
-    this.hemiLight.intensity = (0.24 + daylight * 0.62) * rainDim;
+    // Warm sunlight in day/sunset, soft cool moonlight at night
+    this.sunLight.color.copy(sunY > -0.05 ? sunColor : new THREE.Color(0x94b8ff));
+    this.sunLight.intensity = (0.22 + daylight * 0.95) * rainDim;
+    this.hemiLight.color.copy(horizon);
+    this.hemiLight.groundColor.setHex(daylight > 0.3 ? 0x4b5c43 : 0x1e293b);
+    this.hemiLight.intensity = (0.28 + daylight * 0.58) * rainDim;
+
+    // Update water & foliage shader uniforms
+    const atlas = getTextureAtlas();
+    if (atlas.shaderUniforms) {
+      atlas.shaderUniforms.uSunDir.value.copy(sunDir);
+      atlas.shaderUniforms.uDaylight.value = daylight;
+    }
     return daylight;
   }
 
@@ -1417,6 +1518,9 @@ export class GameEngine {
       this.fpsFrames = 0; this.fpsTime = 0;
     }
 
+    const atlas = getTextureAtlas();
+    if (atlas.shaderUniforms) atlas.shaderUniforms.uTime.value = now * 0.001;
+
     if (this.mode === 'menu') {
       this.menuAngle += dt * 0.14;
       this.camera.position.set(Math.cos(this.menuAngle) * 24, 35 + Math.sin(this.menuAngle * 0.7) * 2.5, Math.sin(this.menuAngle) * 24);
@@ -1430,6 +1534,15 @@ export class GameEngine {
       this.timeOfDay = (this.timeOfDay + dt / 600) % 1;
       const daylight = this.updateSky(this.timeOfDay);
       this.world.flickerLights(now * 0.001);
+      this.emberTimer += dt;
+      if (this.emberTimer >= 0.22 && this.world.fireSources.size > 0) {
+        this.emberTimer = 0;
+        for (const f of this.world.fireSources.values()) {
+          if (Math.hypot(f.x - this.pos.x, f.z - this.pos.z) < 22 && Math.random() < (f.isCampfire ? 0.65 : 0.28)) {
+            this.particles.emitEmber(f.x, f.y, f.z, f.isCampfire);
+          }
+        }
+      }
 
       const biomeKey = getBiome(Math.floor(this.pos.x), Math.floor(this.pos.z), this.worldMeta?.seed || 1);
       this.atmosphere.update(dt, this.camera.position, daylight, biomeKey === 'snow');

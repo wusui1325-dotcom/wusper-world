@@ -847,6 +847,7 @@ function syncPauseMenu() {
   $('opt-touch-controls').checked = engine.touchControlsEnabled;
   $('opt-longpress').value = engine.longPressMs;
   $('val-longpress').textContent = `${engine.longPressMs}ms`;
+  syncQualityButtons();
 }
 
 function renderPlayersList(players) {
@@ -945,6 +946,25 @@ document.querySelectorAll('.cf-btn').forEach((btn) => {
 $('opt-minimap')?.addEventListener('change', (e) => {
   minimapEnabled = e.target.checked;
   $('minimap-wrap')?.classList.toggle('hidden', !minimapEnabled);
+});
+
+
+function syncQualityButtons() {
+  document.querySelectorAll('[data-quality]').forEach((b) => {
+    const active = b.dataset.quality === engine.graphicsQuality;
+    b.classList.toggle('btn-primary', active);
+    b.classList.toggle('btn-ghost', !active);
+  });
+}
+
+document.querySelectorAll('[data-quality]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const q = btn.dataset.quality;
+    engine.setGraphicsQuality(q);
+    syncQualityButtons();
+    const names = { low: '流暢（無陰影／高幀率）', medium: '標準（柔光陰影）', high: '極致（高解析軟陰影）' };
+    toast(`畫質已切換為：${names[q] || q}`);
+  });
 });
 
 // ==================== BOOTSTRAP ====================
