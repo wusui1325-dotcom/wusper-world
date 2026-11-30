@@ -78,6 +78,11 @@ class SoundEngine {
     this.playNoise(0.05, 0.1, 450 + Math.random() * 200);
   }
 
+  playSplash() {
+    this.playNoise(0.24, 0.28, 1100);
+    this.playTone(280, 0.14, 'sine', 0.12, 120);
+  }
+
   playHurt() {
     this.playTone(160, 0.18, 'sawtooth', 0.35, 65);
   }
@@ -90,6 +95,26 @@ class SoundEngine {
   playCraft() {
     this.playTone(440, 0.08, 'triangle', 0.22, 660);
     setTimeout(() => this.playTone(660, 0.1, 'triangle', 0.22, 880), 65);
+  }
+
+  playBow() {
+    this.playTone(520, 0.12, 'triangle', 0.22, 190);
+    this.playNoise(0.06, 0.12, 2200);
+  }
+
+  playDoor() {
+    this.playTone(190, 0.14, 'sawtooth', 0.16, 260);
+  }
+
+  playXp() {
+    const base = 780 + Math.random() * 220;
+    this.playTone(base, 0.09, 'sine', 0.16, base * 1.25);
+  }
+
+  playLevelUp() {
+    [523, 659, 784, 1046].forEach((f, idx) => {
+      setTimeout(() => this.playTone(f, 0.16, 'triangle', 0.22), idx * 75);
+    });
   }
 
   playExplosion() {

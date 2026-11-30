@@ -278,6 +278,7 @@
     <div id="underwater-tint"></div>
     <div id="damage-flash"></div>
     <div id="crosshair">+</div>
+    <div id="longpress-ring" class="hidden"></div>
     <div id="mining-bar-wrap" class="hidden">
       <div id="mining-bar-fill"></div>
     </div>
@@ -295,6 +296,7 @@
         <span id="hud-world-code" class="pill-code" title="點擊複製代碼"></span>
         <span id="hud-friends-status" class="pill-status"></span>
       </div>
+      <div id="minimap-wrap" class="minimap-wrap"><canvas id="minimap-canvas" width="96" height="96"></canvas><span class="minimap-n">N</span></div>
       <div id="debug-panel" class="debug-panel hidden"></div>
     </div>
 
@@ -332,10 +334,12 @@
     <!-- Bottom Center: Vitals + Hotbar -->
     <div class="hud-bottom-center">
       <div id="held-item-name" class="held-item-name"></div>
+      <div id="oxygen-bar" class="oxygen-bar hidden"></div>
       <div id="survival-bars" class="survival-bars">
         <div id="health-bar" class="stat-bar"></div>
         <div id="hunger-bar" class="stat-bar"></div>
       </div>
+      <div id="xp-bar-wrap" class="xp-bar-wrap"><div id="xp-bar-fill"></div><span id="xp-level">0</span></div>
       <div id="creative-badge" class="creative-badge hidden">🪽 創造模式（連按跳躍飛行）</div>
       <div id="hotbar" class="hotbar"></div>
     </div>
@@ -362,7 +366,7 @@
           <div id="inv-hotbar-mirror" class="slot-grid"></div>
         </div>
         <div>
-          <h3 class="section-label">快速合成工作台</h3>
+          <div class="craft-head-row"><h3 class="section-label" style="margin:0;">快速合成工作台</h3><div class="craft-filters"><button class="cf-btn active" data-cf="all">全部</button><button class="cf-btn" data-cf="craftable">可合成</button><button class="cf-btn" data-cf="tool">工具</button><button class="cf-btn" data-cf="build">建築</button></div></div>
           <div id="crafting-list" class="crafting-list"></div>
         </div>
       </div>
@@ -439,6 +443,8 @@
           <span class="slider"></span>
         </label>
       </div>
+
+      <div class="toggle-box" style="padding:10px 14px;"><div><div class="toggle-title">顯示迷你小地圖</div></div><label class="switch"><input type="checkbox" id="opt-minimap" checked /><span class="slider"></span></label></div>
 
       <div class="pause-section settings-sliders">
         <label>

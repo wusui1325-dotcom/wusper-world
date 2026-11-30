@@ -3,72 +3,12 @@ import { BLOCK, BLOCK_DEFS, getTextureAtlas, getFaceUV } from './textures.js';
 import { CHUNK_SIZE, CHUNK_HEIGHT, generateChunkData, idx3, getSurfaceHeight } from './noise.js';
 
 const FACES = [
-  {
-    dir: 'top',
-    norm: [0, 1, 0],
-    shade: 1.0,
-    corners: [
-      [0, 1, 1, 0, 0],
-      [1, 1, 1, 1, 0],
-      [1, 1, 0, 1, 1],
-      [0, 1, 0, 0, 1],
-    ],
-  },
-  {
-    dir: 'bottom',
-    norm: [0, -1, 0],
-    shade: 0.56,
-    corners: [
-      [0, 0, 0, 0, 0],
-      [1, 0, 0, 1, 0],
-      [1, 0, 1, 1, 1],
-      [0, 0, 1, 0, 1],
-    ],
-  },
-  {
-    dir: 'side',
-    norm: [1, 0, 0],
-    shade: 0.78,
-    corners: [
-      [1, 0, 1, 0, 0],
-      [1, 0, 0, 1, 0],
-      [1, 1, 0, 1, 1],
-      [1, 1, 1, 0, 1],
-    ],
-  },
-  {
-    dir: 'side',
-    norm: [-1, 0, 0],
-    shade: 0.78,
-    corners: [
-      [0, 0, 0, 0, 0],
-      [0, 0, 1, 1, 0],
-      [0, 1, 1, 1, 1],
-      [0, 1, 0, 0, 1],
-    ],
-  },
-  {
-    dir: 'side',
-    norm: [0, 0, 1],
-    shade: 0.88,
-    corners: [
-      [0, 0, 1, 0, 0],
-      [1, 0, 1, 1, 0],
-      [1, 1, 1, 1, 1],
-      [0, 1, 1, 0, 1],
-    ],
-  },
-  {
-    dir: 'side',
-    norm: [0, 0, -1],
-    shade: 0.88,
-    corners: [
-      [1, 0, 0, 0, 0],
-      [0, 0, 0, 1, 0],
-      [0, 1, 0, 1, 1],
-      [1, 1, 0, 0, 1],
-    ],
-  },
+  { dir: 'top', norm: [0, 1, 0], shade: 1.0, corners: [[0,1,1,0,0],[1,1,1,1,0],[1,1,0,1,1],[0,1,0,0,1]] },
+  { dir: 'bottom', norm: [0, -1, 0], shade: 0.56, corners: [[0,0,0,0,0],[1,0,0,1,0],[1,0,1,1,1],[0,0,1,0,1]] },
+  { dir: 'side', norm: [1, 0, 0], shade: 0.78, corners: [[1,0,1,0,0],[1,0,0,1,0],[1,1,0,1,1],[1,1,1,0,1]] },
+  { dir: 'side', norm: [-1, 0, 0], shade: 0.78, corners: [[0,0,0,0,0],[0,0,1,1,0],[0,1,1,1,1],[0,1,0,0,1]] },
+  { dir: 'side', norm: [0, 0, 1], shade: 0.88, corners: [[0,0,1,0,0],[1,0,1,1,0],[1,1,1,1,1],[0,1,1,0,1]] },
+  { dir: 'side', norm: [0, 0, -1], shade: 0.88, corners: [[1,0,0,0,0],[0,0,0,1,0],[0,1,0,1,1],[1,1,0,0,1]] },
 ];
 
 export class VoxelWorld {
@@ -90,15 +30,12 @@ export class VoxelWorld {
     if (!Array.isArray(blocksArray)) return;
     for (const entry of blocksArray) {
       if (Array.isArray(entry) && entry.length === 4) {
-        const [x, y, z, b] = entry;
-        this.deltas.set(`${x},${y},${z}`, b);
+        this.deltas.set(`${entry[0]},${entry[1]},${entry[2]}`, entry[3]);
       }
     }
   }
 
-  chunkKey(cx, cz) {
-    return `${cx},${cz}`;
-  }
+  chunkKey(cx, cz) { return `${cx},${cz}`; }
 
   ensureChunk(cx, cz) {
     const key = this.chunkKey(cx, cz);
@@ -110,9 +47,7 @@ export class VoxelWorld {
     const z0 = cz * CHUNK_SIZE;
     for (const [k, b] of this.deltas.entries()) {
       const parts = k.split(',');
-      const wx = Number(parts[0]);
-      const wy = Number(parts[1]);
-      const wz = Number(parts[2]);
+      const wx = Number(parts[0]), wy = Number(parts[1]), wz = Number(parts[2]);
       if (wx >= x0 && wx < x0 + CHUNK_SIZE && wz >= z0 && wz < z0 + CHUNK_SIZE && wy >= 0 && wy < CHUNK_HEIGHT) {
         data[idx3(wx - x0, wy, wz - z0)] = b;
       }
@@ -125,11 +60,8 @@ export class VoxelWorld {
 
   getBlock(wx, wy, wz) {
     if (wy < 0 || wy >= CHUNK_HEIGHT) return BLOCK.AIR;
-    const ix = Math.floor(wx);
-    const iy = Math.floor(wy);
-    const iz = Math.floor(wz);
-    const cx = Math.floor(ix / CHUNK_SIZE);
-    const cz = Math.floor(iz / CHUNK_SIZE);
+    const ix = Math.floor(wx), iy = Math.floor(wy), iz = Math.floor(wz);
+    const cx = Math.floor(ix / CHUNK_SIZE), cz = Math.floor(iz / CHUNK_SIZE);
     const chunk = this.chunks.get(this.chunkKey(cx, cz));
     if (!chunk) {
       const dk = `${ix},${iy},${iz}`;
@@ -157,22 +89,20 @@ export class VoxelWorld {
     return !!(BLOCK_DEFS[b] && BLOCK_DEFS[b].liquid);
   }
 
+  isClimbable(wx, wy, wz) {
+    const b = this.getBlock(wx, wy, wz);
+    return !!(BLOCK_DEFS[b] && BLOCK_DEFS[b].climbable);
+  }
+
   setBlock(wx, wy, wz, blockId, recordDelta = true) {
-    const ix = Math.floor(wx);
-    const iy = Math.floor(wy);
-    const iz = Math.floor(wz);
+    const ix = Math.floor(wx), iy = Math.floor(wy), iz = Math.floor(wz);
     if (iy < 0 || iy >= CHUNK_HEIGHT) return false;
 
     const dk = `${ix},${iy},${iz}`;
-    if (recordDelta) {
-      this.deltas.set(dk, blockId);
-      this.pendingDeltas.push([ix, iy, iz, blockId]);
-    } else {
-      this.deltas.set(dk, blockId);
-    }
+    this.deltas.set(dk, blockId);
+    if (recordDelta) this.pendingDeltas.push([ix, iy, iz, blockId]);
 
-    const cx = Math.floor(ix / CHUNK_SIZE);
-    const cz = Math.floor(iz / CHUNK_SIZE);
+    const cx = Math.floor(ix / CHUNK_SIZE), cz = Math.floor(iz / CHUNK_SIZE);
     const lx = ((ix % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
     const lz = ((iz % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
 
@@ -188,8 +118,9 @@ export class VoxelWorld {
 
     const def = BLOCK_DEFS[blockId];
     if (def?.light) {
-      if (!this.torchLights.has(dk) && this.torchLights.size < 16) {
-        const light = new THREE.PointLight(0xffb85c, 2.0, 13, 1.5);
+      if (!this.torchLights.has(dk) && this.torchLights.size < 18) {
+        const col = blockId === BLOCK.CAMPFIRE ? 0xff7b29 : 0xffb85c;
+        const light = new THREE.PointLight(col, 2.0, 14, 1.5);
         light.position.set(ix + 0.5, iy + 0.7, iz + 0.5);
         this.group.add(light);
         this.torchLights.set(dk, light);
@@ -198,13 +129,20 @@ export class VoxelWorld {
       this.group.remove(this.torchLights.get(dk));
       this.torchLights.delete(dk);
     }
-
     return true;
   }
 
   markDirty(cx, cz) {
     const c = this.chunks.get(this.chunkKey(cx, cz));
     if (c) c.dirty = true;
+  }
+
+  flickerLights(timeSec) {
+    let i = 0;
+    for (const light of this.torchLights.values()) {
+      light.intensity = 1.85 + Math.sin(timeSec * 8 + i * 1.7) * 0.18;
+      i++;
+    }
   }
 
   getSpawnPoint() {
@@ -227,14 +165,8 @@ export class VoxelWorld {
 
     for (const [key, chunk] of this.chunks.entries()) {
       if (Math.abs(chunk.cx - pcx) > rd + 1 || Math.abs(chunk.cz - pcz) > rd + 1) {
-        if (chunk.opaqueMesh) {
-          this.group.remove(chunk.opaqueMesh);
-          chunk.opaqueMesh.geometry.dispose();
-        }
-        if (chunk.transMesh) {
-          this.group.remove(chunk.transMesh);
-          chunk.transMesh.geometry.dispose();
-        }
+        if (chunk.opaqueMesh) { this.group.remove(chunk.opaqueMesh); chunk.opaqueMesh.geometry.dispose(); }
+        if (chunk.transMesh) { this.group.remove(chunk.transMesh); chunk.transMesh.geometry.dispose(); }
         this.chunks.delete(key);
       }
     }
@@ -249,26 +181,23 @@ export class VoxelWorld {
     }
     toCheck.sort((a, b) => a[2] - b[2]);
 
+    // Pre-ensure chunk data first so border culling works cleanly
+    for (const [cx, cz] of toCheck) this.ensureChunk(cx, cz);
+
     let built = 0;
     for (const [cx, cz] of toCheck) {
-      const chunk = this.ensureChunk(cx, cz);
-      if (chunk.dirty && built < maxBuildsPerFrame) {
+      const chunk = this.chunks.get(this.chunkKey(cx, cz));
+      if (chunk && chunk.dirty && built < maxBuildsPerFrame) {
         this.rebuildChunkMesh(chunk);
         built++;
       }
     }
   }
 
-  // Smooth vertex Ambient Occlusion (0.62 to 1.0)
   computeVertexAO(wx, wy, wz, norm, cx0, cy0, cz0) {
     const [nx, ny, nz] = norm;
-    const ax = wx + nx;
-    const ay = wy + ny;
-    const az = wz + nz;
-
-    const sx = cx0 === 0 ? -1 : 1;
-    const sy = cy0 === 0 ? -1 : 1;
-    const sz = cz0 === 0 ? -1 : 1;
+    const ax = wx + nx, ay = wy + ny, az = wz + nz;
+    const sx = cx0 === 0 ? -1 : 1, sy = cy0 === 0 ? -1 : 1, sz = cz0 === 0 ? -1 : 1;
 
     let s1 = 0, s2 = 0, c = 0;
     if (ny !== 0) {
@@ -284,7 +213,6 @@ export class VoxelWorld {
       s2 = this.isOpaqueOccluder(ax, ay + sy, az) ? 1 : 0;
       c = this.isOpaqueOccluder(ax + sx, ay + sy, az) ? 1 : 0;
     }
-
     const occ = s1 && s2 ? 3 : s1 + s2 + c;
     return [1.0, 0.86, 0.73, 0.60][occ];
   }
@@ -292,16 +220,14 @@ export class VoxelWorld {
   rebuildChunkMesh(chunk) {
     chunk.dirty = false;
     const { cx, cz, data } = chunk;
-    const ox = cx * CHUNK_SIZE;
-    const oz = cz * CHUNK_SIZE;
-
+    const ox = cx * CHUNK_SIZE, oz = cz * CHUNK_SIZE;
     const op = { pos: [], norm: [], uv: [], col: [], idx: [] };
     const tr = { pos: [], norm: [], uv: [], col: [], idx: [] };
 
-    const pushCrossPlant = (buf, wx, y, wz, uv) => {
+    const pushCross = (buf, wx, y, wz, uv) => {
       const quads = [
-        [[0.15, 0, 0.15, 0, 0], [0.85, 0, 0.85, 1, 0], [0.85, 0.9, 0.85, 1, 1], [0.15, 0.9, 0.15, 0, 1]],
-        [[0.15, 0, 0.85, 0, 0], [0.85, 0, 0.15, 1, 0], [0.85, 0.9, 0.15, 1, 1], [0.15, 0.9, 0.85, 0, 1]],
+        [[0.15,0,0.15,0,0],[0.85,0,0.85,1,0],[0.85,0.9,0.85,1,1],[0.15,0.9,0.15,0,1]],
+        [[0.15,0,0.85,0,0],[0.85,0,0.15,1,0],[0.85,0.9,0.15,1,1],[0.15,0.9,0.85,0,1]],
       ];
       for (const q of quads) {
         const base = buf.pos.length / 3;
@@ -315,20 +241,35 @@ export class VoxelWorld {
       }
     };
 
-    const pushFace = (buf, x, y, z, face, uv, shade, useAO = false, scale = 1, offsetX = 0, offsetY = 0, offsetZ = 0) => {
+    const pushScaledBox = (buf, wx, y, wz, b, sx, sy, sz, ox0, oy0, oz0, shadeBoost = 1.0) => {
+      for (const face of FACES) {
+        const uv = getFaceUV(b, face.dir);
+        const base = buf.pos.length / 3;
+        const [nx, ny, nz] = face.norm;
+        const s = face.shade * shadeBoost;
+        for (const [cx0, cy0, cz0, uF, vF] of face.corners) {
+          buf.pos.push(wx + ox0 + cx0 * sx, y + oy0 + cy0 * sy, wz + oz0 + cz0 * sz);
+          buf.norm.push(nx, ny, nz);
+          buf.uv.push(uF ? uv.u1 : uv.u0, vF ? uv.v1 : uv.v0);
+          buf.col.push(s, s, s);
+        }
+        buf.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+    };
+
+    const pushFace = (buf, x, y, z, face, uv, shade, useAO) => {
       const baseIndex = buf.pos.length / 3;
       const [nx, ny, nz] = face.norm;
       const aos = [];
-      for (const [cx0, cy0, cz0, uFrac, vFrac] of face.corners) {
-        buf.pos.push(x + offsetX + cx0 * scale, y + offsetY + cy0 * scale, z + offsetZ + cz0 * scale);
+      for (const [cx0, cy0, cz0, uF, vF] of face.corners) {
+        buf.pos.push(x + cx0, y + cy0, z + cz0);
         buf.norm.push(nx, ny, nz);
-        buf.uv.push(uFrac ? uv.u1 : uv.u0, vFrac ? uv.v1 : uv.v0);
+        buf.uv.push(uF ? uv.u1 : uv.u0, vF ? uv.v1 : uv.v0);
         const ao = useAO ? this.computeVertexAO(x, y, z, face.norm, cx0, cy0, cz0) : 1.0;
         aos.push(ao);
         const s = shade * ao;
         buf.col.push(s, s, s);
       }
-      // Flip diagonal if needed to prevent AO anisotropy
       if (aos[0] + aos[2] < aos[1] + aos[3]) {
         buf.idx.push(baseIndex + 1, baseIndex + 2, baseIndex + 3, baseIndex + 1, baseIndex + 3, baseIndex);
       } else {
@@ -344,24 +285,16 @@ export class VoxelWorld {
           const def = BLOCK_DEFS[b];
           if (!def) continue;
 
-          const wx = ox + lx;
-          const wz = oz + lz;
+          const wx = ox + lx, wz = oz + lz;
 
-          if (def.cross) {
-            pushCrossPlant(tr, wx, y, wz, getFaceUV(b, 'side'));
-            continue;
-          }
-
-          if (b === BLOCK.TORCH) {
-            const uv = getFaceUV(b, 'side');
-            for (const face of FACES) {
-              pushFace(tr, wx, y, wz, face, uv, 1.08, false, 0.24, 0.38, 0.0, 0.38);
-            }
-            continue;
-          }
+          if (def.cross) { pushCross(tr, wx, y, wz, getFaceUV(b, 'side')); continue; }
+          if (b === BLOCK.TORCH) { pushScaledBox(tr, wx, y, wz, b, 0.24, 0.72, 0.24, 0.38, 0, 0.38, 1.1); continue; }
+          if (def.halfHeight) { pushScaledBox(tr, wx, y, wz, b, 1.0, 0.52, 1.0, 0, 0, 0, def.light ? 1.15 : 1.0); continue; }
+          if (def.post) { pushScaledBox(tr, wx, y, wz, b, 0.36, 1.0, 0.36, 0.32, 0, 0.32, 1.0); continue; }
+          if (def.slim) { pushScaledBox(tr, wx, y, wz, b, 0.16, 1.0, 1.0, 0.0, 0, 0, 1.0); continue; }
+          if (def.climbable) { pushScaledBox(tr, wx, y, wz, b, 0.9, 1.0, 0.14, 0.05, 0, 0.43, 1.0); continue; }
 
           const targetBuf = def.transparent ? tr : op;
-
           for (const face of FACES) {
             const [nx, ny, nz] = face.norm;
             const nb = this.getBlock(wx + nx, y + ny, wz + nz);
@@ -375,15 +308,14 @@ export class VoxelWorld {
             }
 
             const uv = getFaceUV(b, face.dir);
-            let shade = face.shade;
-            if (def.light) shade = 1.1;
+            const shade = def.light ? 1.12 : face.shade;
 
             if (def.liquid && face.dir === 'top') {
               const baseIndex = targetBuf.pos.length / 3;
-              for (const [cx0, cy0, cz0, uFrac, vFrac] of face.corners) {
+              for (const [cx0, cy0, cz0, uF, vF] of face.corners) {
                 targetBuf.pos.push(wx + cx0, y + cy0 * 0.88, wz + cz0);
                 targetBuf.norm.push(nx, ny, nz);
-                targetBuf.uv.push(uFrac ? uv.u1 : uv.u0, vFrac ? uv.v1 : uv.v0);
+                targetBuf.uv.push(uF ? uv.u1 : uv.u0, vF ? uv.v1 : uv.v0);
                 targetBuf.col.push(shade, shade, shade);
               }
               targetBuf.idx.push(baseIndex, baseIndex + 1, baseIndex + 2, baseIndex, baseIndex + 2, baseIndex + 3);
@@ -395,16 +327,8 @@ export class VoxelWorld {
       }
     }
 
-    if (chunk.opaqueMesh) {
-      this.group.remove(chunk.opaqueMesh);
-      chunk.opaqueMesh.geometry.dispose();
-      chunk.opaqueMesh = null;
-    }
-    if (chunk.transMesh) {
-      this.group.remove(chunk.transMesh);
-      chunk.transMesh.geometry.dispose();
-      chunk.transMesh = null;
-    }
+    if (chunk.opaqueMesh) { this.group.remove(chunk.opaqueMesh); chunk.opaqueMesh.geometry.dispose(); chunk.opaqueMesh = null; }
+    if (chunk.transMesh) { this.group.remove(chunk.transMesh); chunk.transMesh.geometry.dispose(); chunk.transMesh = null; }
 
     if (op.pos.length > 0) {
       const geo = new THREE.BufferGeometry();
@@ -430,14 +354,8 @@ export class VoxelWorld {
   }
 
   raycast(origin, dir, maxDist = 6.2) {
-    let x = Math.floor(origin.x);
-    let y = Math.floor(origin.y);
-    let z = Math.floor(origin.z);
-
-    const stepX = dir.x > 0 ? 1 : -1;
-    const stepY = dir.y > 0 ? 1 : -1;
-    const stepZ = dir.z > 0 ? 1 : -1;
-
+    let x = Math.floor(origin.x), y = Math.floor(origin.y), z = Math.floor(origin.z);
+    const stepX = dir.x > 0 ? 1 : -1, stepY = dir.y > 0 ? 1 : -1, stepZ = dir.z > 0 ? 1 : -1;
     const tDeltaX = dir.x !== 0 ? Math.abs(1 / dir.x) : Infinity;
     const tDeltaY = dir.y !== 0 ? Math.abs(1 / dir.y) : Infinity;
     const tDeltaZ = dir.z !== 0 ? Math.abs(1 / dir.z) : Infinity;
@@ -446,32 +364,19 @@ export class VoxelWorld {
     let tMaxY = dir.y !== 0 ? ((dir.y > 0 ? y + 1 - origin.y : origin.y - y) * tDeltaY) : Infinity;
     let tMaxZ = dir.z !== 0 ? ((dir.z > 0 ? z + 1 - origin.z : origin.z - z) * tDeltaZ) : Infinity;
 
-    let normal = [0, 0, 0];
-    let dist = 0;
-
+    let normal = [0, 0, 0], dist = 0;
     for (let i = 0; i < 64; i++) {
       if (tMaxX < tMaxY) {
-        if (tMaxX < tMaxZ) {
-          dist = tMaxX; x += stepX; tMaxX += tDeltaX; normal = [-stepX, 0, 0];
-        } else {
-          dist = tMaxZ; z += stepZ; tMaxZ += tDeltaZ; normal = [0, 0, -stepZ];
-        }
+        if (tMaxX < tMaxZ) { dist = tMaxX; x += stepX; tMaxX += tDeltaX; normal = [-stepX, 0, 0]; }
+        else { dist = tMaxZ; z += stepZ; tMaxZ += tDeltaZ; normal = [0, 0, -stepZ]; }
       } else {
-        if (tMaxY < tMaxZ) {
-          dist = tMaxY; y += stepY; tMaxY += tDeltaY; normal = [0, -stepY, 0];
-        } else {
-          dist = tMaxZ; z += stepZ; tMaxZ += tDeltaZ; normal = [0, 0, -stepZ];
-        }
+        if (tMaxY < tMaxZ) { dist = tMaxY; y += stepY; tMaxY += tDeltaY; normal = [0, -stepY, 0]; }
+        else { dist = tMaxZ; z += stepZ; tMaxZ += tDeltaZ; normal = [0, 0, -stepZ]; }
       }
-
       if (dist > maxDist) return null;
       const b = this.getBlock(x, y, z);
       if (b !== BLOCK.AIR && b !== BLOCK.WATER) {
-        return {
-          x, y, z, blockId: b, normal,
-          placePos: [x + normal[0], y + normal[1], z + normal[2]],
-          dist,
-        };
+        return { x, y, z, blockId: b, normal, placePos: [x + normal[0], y + normal[1], z + normal[2]], dist };
       }
     }
     return null;

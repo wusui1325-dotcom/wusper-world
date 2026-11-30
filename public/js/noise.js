@@ -29,33 +29,21 @@ function hash3D(ix, iy, iz, seed) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-function fade(t) {
-  return t * t * t * (t * (t * 6 - 15) + 10);
-}
-
-function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
+function fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+function lerp(a, b, t) { return a + (b - a) * t; }
 
 export function valueNoise2D(x, z, seed) {
-  const ix = Math.floor(x);
-  const iz = Math.floor(z);
-  const fx = fade(x - ix);
-  const fz = fade(z - iz);
-
-  const v00 = hash2D(ix, iz, seed);
-  const v10 = hash2D(ix + 1, iz, seed);
-  const v01 = hash2D(ix, iz + 1, seed);
-  const v11 = hash2D(ix + 1, iz + 1, seed);
-
-  return lerp(lerp(v00, v10, fx), lerp(v01, v11, fx), fz);
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = fade(x - ix), fz = fade(z - iz);
+  return lerp(
+    lerp(hash2D(ix, iz, seed), hash2D(ix + 1, iz, seed), fx),
+    lerp(hash2D(ix, iz + 1, seed), hash2D(ix + 1, iz + 1, seed), fx),
+    fz
+  );
 }
 
 export function fbm2D(x, z, seed, octaves = 4) {
-  let val = 0;
-  let amp = 0.5;
-  let freq = 1;
-  let norm = 0;
+  let val = 0, amp = 0.5, freq = 1, norm = 0;
   for (let i = 0; i < octaves; i++) {
     val += valueNoise2D(x * freq, z * freq, seed + i * 101) * amp;
     norm += amp;
@@ -66,26 +54,12 @@ export function fbm2D(x, z, seed, octaves = 4) {
 }
 
 export function valueNoise3D(x, y, z, seed) {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const iz = Math.floor(z);
-  const fx = fade(x - ix);
-  const fy = fade(y - iy);
-  const fz = fade(z - iz);
-
-  const c000 = hash3D(ix, iy, iz, seed);
-  const c100 = hash3D(ix + 1, iy, iz, seed);
-  const c010 = hash3D(ix, iy + 1, iz, seed);
-  const c110 = hash3D(ix + 1, iy + 1, iz, seed);
-  const c001 = hash3D(ix, iy, iz + 1, seed);
-  const c101 = hash3D(ix + 1, iy, iz + 1, seed);
-  const c011 = hash3D(ix, iy + 1, iz + 1, seed);
-  const c111 = hash3D(ix + 1, iy + 1, iz + 1, seed);
-
-  const x00 = lerp(c000, c100, fx);
-  const x10 = lerp(c010, c110, fx);
-  const x01 = lerp(c001, c101, fx);
-  const x11 = lerp(c011, c111, fx);
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = fade(x - ix), fy = fade(y - iy), fz = fade(z - iz);
+  const x00 = lerp(hash3D(ix, iy, iz, seed), hash3D(ix + 1, iy, iz, seed), fx);
+  const x10 = lerp(hash3D(ix, iy + 1, iz, seed), hash3D(ix + 1, iy + 1, iz, seed), fx);
+  const x01 = lerp(hash3D(ix, iy, iz + 1, seed), hash3D(ix + 1, iy, iz + 1, seed), fx);
+  const x11 = lerp(hash3D(ix, iy + 1, iz + 1, seed), hash3D(ix + 1, iy + 1, iz + 1, seed), fx);
   return lerp(lerp(x00, x10, fy), lerp(x01, x11, fy), fz);
 }
 
@@ -100,19 +74,15 @@ export function getBiome(wx, wz, seed) {
 
 export function getSurfaceHeight(wx, wz, seed, terrain = 'classic') {
   if (terrain === 'flat') return 22;
-
   if (terrain === 'islands') {
     const island = fbm2D(wx * 0.025, wz * 0.025, seed + 77, 3);
     if (island < 0.48) return 0;
-    const h = Math.floor(24 + (island - 0.48) * 32);
-    return Math.min(52, h);
+    return Math.min(52, Math.floor(24 + (island - 0.48) * 32));
   }
-
   const base = fbm2D(wx * 0.015, wz * 0.015, seed, 4);
   const ridge = fbm2D(wx * 0.008, wz * 0.008, seed + 313, 3);
   const mountainFactor = Math.max(0, ridge - 0.55) * 38;
-  const h = Math.floor(14 + base * 20 + mountainFactor);
-  return Math.max(6, Math.min(54, h));
+  return Math.max(6, Math.min(54, Math.floor(14 + base * 20 + mountainFactor)));
 }
 
 export function idx3(lx, y, lz) {
@@ -150,25 +120,19 @@ export function generateChunkData(cx, cz, seed, terrain = 'classic') {
           else if (y > h - 3) set(lx, y, lz, biome === 'desert' ? BLOCK.SAND : BLOCK.DIRT);
           else set(lx, y, lz, BLOCK.STONE);
         }
-        if (biome !== 'desert' && h > 25 && lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13) {
-          if (hash2D(wx, wz, seed + 777) > 0.975) {
-            placeTree(data, lx, h + 1, lz, hash2D(wx, wz, seed + 779) > 0.65 ? BLOCK.BIRCH_WOOD : BLOCK.WOOD);
-          }
+        if (biome !== 'desert' && h > 25 && lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13 && hash2D(wx, wz, seed + 777) > 0.975) {
+          placeTree(data, lx, h + 1, lz, hash2D(wx, wz, seed + 779) > 0.65 ? BLOCK.BIRCH_WOOD : BLOCK.WOOD);
         }
         continue;
       }
 
-      // Classic terrain
       set(lx, 0, lz, BLOCK.BEDROCK);
       for (let y = 1; y <= h; y++) {
         if (y > 3 && y < h - 3) {
-          const cave = valueNoise3D(wx * 0.08, y * 0.1, wz * 0.08, seed + 404);
-          if (cave > 0.74) continue;
+          if (valueNoise3D(wx * 0.08, y * 0.1, wz * 0.08, seed + 404) > 0.74) continue;
         }
-
         if (y === h) {
-          if (h <= WATER_LEVEL + 1) set(lx, y, lz, BLOCK.SAND);
-          else if (biome === 'desert') set(lx, y, lz, BLOCK.SAND);
+          if (h <= WATER_LEVEL + 1 || biome === 'desert') set(lx, y, lz, BLOCK.SAND);
           else if (biome === 'snow' || h > 39) set(lx, y, lz, BLOCK.SNOW);
           else set(lx, y, lz, BLOCK.GRASS);
         } else if (y > h - 4) {
@@ -191,7 +155,6 @@ export function generateChunkData(cx, cz, seed, terrain = 'classic') {
         }
       }
 
-      // Trees, Cacti, Flowers & Tall Grass
       if (h > WATER_LEVEL + 1 && h < 48) {
         const treeRoll = hash2D(wx, wz, seed + 777);
         const floraRoll = hash2D(wx, wz, seed + 912);
@@ -215,6 +178,32 @@ export function generateChunkData(cx, cz, seed, terrain = 'classic') {
     }
   }
 
+  // Procedural Ancient Ruins / Camp Site (~4% of non-flat chunks)
+  if (terrain === 'classic' && (cx !== 0 || cz !== 0)) {
+    const structRoll = hash2D(cx, cz, seed + 1337);
+    if (structRoll > 0.94) {
+      const lx = 7, lz = 7;
+      const wx = cx * CHUNK_SIZE + lx, wz = cz * CHUNK_SIZE + lz;
+      const h = getSurfaceHeight(wx, wz, seed, terrain);
+      if (h > WATER_LEVEL + 2 && h < 42) {
+        // Ancient mossy stone ruin with campfire & chest!
+        for (let dx = -2; dx <= 2; dx++) {
+          for (let dz = -2; dz <= 2; dz++) {
+            set(lx + dx, h, lz + dz, (dx + dz) % 2 === 0 ? BLOCK.MOSSY_COBBLE : BLOCK.STONE_BRICK);
+          }
+        }
+        // Corner pillars
+        for (const [px, pz] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) {
+          const ph = 2 + Math.floor(hash2D(cx + px, cz + pz, seed + 1338) * 3);
+          for (let dy = 1; dy <= ph; dy++) set(lx + px, h + dy, lz + pz, dy === ph ? BLOCK.LANTERN : BLOCK.MOSSY_COBBLE);
+        }
+        set(lx, h + 1, lz, BLOCK.CAMPFIRE);
+        set(lx + 1, h + 1, lz, BLOCK.CHEST);
+        set(lx - 1, h + 1, lz, BLOCK.HAY_BALE);
+      }
+    }
+  }
+
   return data;
 }
 
@@ -223,14 +212,10 @@ function placeTree(data, lx, baseY, lz, woodBlock = BLOCK.WOOD) {
   const set = (x, y, z, b) => {
     if (x >= 0 && x < CHUNK_SIZE && z >= 0 && z < CHUNK_SIZE && y >= 0 && y < CHUNK_HEIGHT) {
       const cur = data[idx3(x, y, z)];
-      if (cur === BLOCK.AIR || cur === BLOCK.TALL_GRASS || b === woodBlock) {
-        data[idx3(x, y, z)] = b;
-      }
+      if (cur === BLOCK.AIR || cur === BLOCK.TALL_GRASS || b === woodBlock) data[idx3(x, y, z)] = b;
     }
   };
-  for (let dy = 0; dy < height; dy++) {
-    set(lx, baseY + dy, lz, woodBlock);
-  }
+  for (let dy = 0; dy < height; dy++) set(lx, baseY + dy, lz, woodBlock);
   const top = baseY + height;
   for (let dy = -2; dy <= 1; dy++) {
     const rad = dy <= -1 ? 2 : 1;

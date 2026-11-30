@@ -19,6 +19,9 @@ let touchLayout = loadTouchLayout();
 let selectedSwapSlot = -1;
 let currentWorldMeta = null;
 let weatherRain = false;
+let craftFilter = 'all';
+let minimapEnabled = true;
+let lastMinimapTime = 0;
 
 function loadTouchLayout() {
   try {
@@ -637,6 +640,18 @@ $('hud-world-code').addEventListener('click', () => {
 function renderHud(state) {
   $('underwater-tint').classList.toggle('active', !!state.headUnderwater);
 
+  // Mobile right-half long-press charge ring
+  const ring = $('longpress-ring');
+  if (ring) {
+    if (state.longPressCharge > 0.12 && state.longPressCharge < 1) {
+      ring.classList.remove('hidden');
+      ring.style.transform = `scale(${(0.45 + state.longPressCharge * 0.75).toFixed(2)})`;
+      ring.style.opacity = String(0.35 + state.longPressCharge * 0.65);
+    } else {
+      ring.classList.add('hidden');
+    }
+  }
+
   const mb = $('mining-bar-wrap');
   if (state.miningProgress > 0.02) {
     mb.classList.remove('hidden');
@@ -647,7 +662,33 @@ function renderHud(state) {
 
   const isCreative = state.mode === 'creative';
   $('survival-bars').classList.toggle('hidden', isCreative);
+  $('xp-bar-wrap')?.classList.toggle('hidden', isCreative);
   $('creative-badge').classList.toggle('hidden', !isCreative);
+
+  // Underwater oxygen bubbles
+  const oxyEl = $('oxygen-bar');
+  if (oxyEl) {
+    if (!isCreative && (state.headUnderwater || state.oxygen < 9.9)) {
+      oxyEl.classList.remove('hidden');
+      const bubbles = Math.max(0, Math.ceil(state.oxygen));
+      oxyEl.textContent = '🫧'.repeat(bubbles) + '▫️'.repeat(Math.max(0, 10 - bubbles));
+    } else {
+      oxyEl.classList.add('hidden');
+    }
+  }
+
+  // XP bar
+  if (!isCreative && $('xp-bar-fill')) {
+    $('xp-bar-fill').style.width = `${Math.round((state.xpFrac || 0) * 100)}%`;
+    $('xp-level').textContent = state.level > 0 ? `Lv.${state.level}` : '';
+  }
+
+  // Minimap redraw at ~4Hz
+  const now = performance.now();
+  if (minimapEnabled && now - lastMinimapTime > 240) {
+    lastMinimapTime = now;
+    engine.drawMinimap($('minimap-canvas'));
+  }
 
   // Update Crouch button label when flying
   const crouchLabel = $('btn-touch-crouch')?.querySelector('span');
@@ -763,7 +804,13 @@ function renderInventoryModal() {
     });
   });
 
-  $('crafting-list').innerHTML = RECIPES.map((r) => {
+  const filteredRecipes = RECIPES.filter((r) => {
+    if (craftFilter === 'craftable') return engine.canCraft(r);
+    if (craftFilter === 'tool') return r.cat === 'tool';
+    if (craftFilter === 'build') return r.cat === 'build';
+    return true;
+  });
+  $('crafting-list').innerHTML = (filteredRecipes.length ? filteredRecipes : []).map((r) => {
     const outDef = getDef(r.out.id);
     const can = engine.canCraft(r);
     const reqStr = r.in
@@ -885,6 +932,20 @@ async function backToMainMenu() {
 $('btn-exit-menu').addEventListener('click', backToMainMenu);
 $('btn-death-exit').addEventListener('click', backToMainMenu);
 $('btn-respawn').addEventListener('click', () => engine.respawn());
+
+
+document.querySelectorAll('.cf-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    craftFilter = btn.dataset.cf || 'all';
+    document.querySelectorAll('.cf-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    renderInventoryModal();
+  });
+});
+
+$('opt-minimap')?.addEventListener('change', (e) => {
+  minimapEnabled = e.target.checked;
+  $('minimap-wrap')?.classList.toggle('hidden', !minimapEnabled);
+});
 
 // ==================== BOOTSTRAP ====================
 (async function init() {
